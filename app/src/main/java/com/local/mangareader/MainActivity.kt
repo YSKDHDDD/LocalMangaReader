@@ -22,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -32,6 +33,9 @@ import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -75,6 +79,14 @@ class MainActivity : ComponentActivity() {
                     .putStringArrayListExtra("uris", ArrayList(uris.map { it.toString() }))
             )
         }
+    }
+
+    /**
+     * 从系统相册/照片选择器多选图片：Android 13+ 用系统照片选择器，旧系统自动回退到系统文件选择器。
+     * 两种方式都不需要申请存储权限，只能读到用户亲手选中的图片。
+     */
+    private val pickImages = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        if (!uris.isNullOrEmpty()) promptGalleryTitle(uris)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -160,18 +172,24 @@ class MainActivity : ComponentActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(16), dp(6), dp(16), dp(14))
-            val folderBtn = tv("导入文件夹", 15f, C.text, true).apply {
+            val folderBtn = tv("导入文件夹", 14f, C.text, true).apply {
                 gravity = Gravity.CENTER
                 background = roundBg(C.surfaceHi, 14, C.line, 1)
                 setOnClickListener { pickFolder.launch(null) }
             }
             addView(folderBtn, lp(0, dp(52), 1f))
-            val zipBtn = tv("导入压缩包", 15f, C.onAccent, true).apply {
+            val zipBtn = tv("导入压缩包", 14f, C.onAccent, true).apply {
                 gravity = Gravity.CENTER
                 background = roundBg(C.accent, 14)
                 setOnClickListener { pickZips.launch(arrayOf("*/*")) }
             }
-            addView(zipBtn, lp(0, dp(52), 1f).apply { marginStart = dp(10) })
+            addView(zipBtn, lp(0, dp(52), 1f).apply { marginStart = dp(8) })
+            val imgBtn = tv("导入图片", 14f, C.text, true).apply {
+                gravity = Gravity.CENTER
+                background = roundBg(C.surfaceHi, 14, C.line, 1)
+                setOnClickListener { pickGalleryImages() }
+            }
+            addView(imgBtn, lp(0, dp(52), 1f).apply { marginStart = dp(8) })
         }
         bottomBar = bar
         col.addView(bar, lp(MP, WC))
@@ -196,7 +214,7 @@ class MainActivity : ComponentActivity() {
         }
         box.addView(tv("还没有漫画", 22f, C.text, true).apply { gravity = Gravity.CENTER })
         box.addView(
-            tv("选择一个放着漫画图片的文件夹，或直接选择 zip / cbz 压缩包。压缩包会解压到应用私有目录，不会出现在相册里；所有内容都不会上传或外传。", 14f, C.dim).apply {
+            tv("选择一个放着漫画图片的文件夹，选择 zip / cbz 压缩包，或从相册选择若干张图片。压缩包和相册图片会复制到应用私有目录，不会出现在相册里；所有内容都不会上传或外传。", 14f, C.dim).apply {
                 gravity = Gravity.CENTER
                 setLineSpacing(0f, 1.35f)
                 setPadding(0, dp(12), 0, 0)
@@ -221,7 +239,66 @@ class MainActivity : ComponentActivity() {
         }
         btns.addView(zipBtn, lp(WC, dp(52)).apply { marginStart = dp(10) })
         box.addView(btns, lp(WC, WC).apply { topMargin = dp(28) })
+        val galleryBtn = tv("从相册选择图片", 15f, C.text, true).apply {
+            gravity = Gravity.CENTER
+            background = roundBg(C.surfaceHi, 14, C.line, 1)
+            setOnClickListener { pickGalleryImages() }
+        }
+        box.addView(galleryBtn, lp(MP, dp(52)).apply { topMargin = dp(10) })
         return box
+    }
+
+    private fun pickGalleryImages() {
+        try {
+            pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (e: Exception) {
+            Toast.makeText(this, "当前系统没有可用的图片选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 选完相册图片后先让用户起个名字（默认带日期时间），再进入导入页确认方向 */
+    private fun promptGalleryTitle(uris: List<Uri>) {
+        val def = "相册图片 " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date())
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(14), dp(22), dp(2))
+        }
+        val ed = EditText(this).apply {
+            setText(def)
+            setSelection(def.length)
+            setTextColor(C.text)
+            textSize = 15f
+            maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT
+            background = roundBg(C.surfaceHi, 10, C.line, 1)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        box.addView(ed, lp(MP, WC))
+        box.addView(
+            tv("已选 ${uris.size} 张 · 按选择顺序排列，导入时复制到应用私有目录，不改动相册原图", 12f, C.dim).apply {
+                setLineSpacing(0f, 1.3f)
+                setPadding(dp(2), dp(10), dp(2), 0)
+            },
+            lp(MP, WC)
+        )
+        val d = AlertDialog.Builder(this, R.style.AppDialog)
+            .setTitle("给这本漫画起个名字")
+            .setView(box)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("下一步", null)
+            .create()
+        d.show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(C.accent)
+        d.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(C.dim)
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+            val name = ed.text.toString().trim().ifEmpty { def }
+            d.dismiss()
+            startActivity(
+                Intent(this, ImportActivity::class.java)
+                    .putStringArrayListExtra("gallery_uris", ArrayList(uris.map { it.toString() }))
+                    .putExtra("gallery_title", name)
+            )
+        }
     }
 
     private fun loadBooks() {
@@ -331,11 +408,15 @@ class MainActivity : ComponentActivity() {
 
     private fun confirmRemoveBook(bb: Book) {
         val local = Pages.isLocal(bb.treeUri)
+        val gallery = bb.docId.startsWith(GalleryBooks.DOC_PREFIX)
         confirmDialog(
             this,
             "移除《${bb.title}》？",
-            if (local) "只是从书库中移出，并删除应用私有目录里解压出的副本，不会删除原始压缩包。"
-            else "只是从书库中移出，不会删除手机里的图片文件。",
+            when {
+                gallery -> "只是从书库中移出，并删除应用私有目录里复制的图片副本，不会删除相册里的原图。"
+                local -> "只是从书库中移出，并删除应用私有目录里解压出的副本，不会删除原始压缩包。"
+                else -> "只是从书库中移出，不会删除手机里的图片文件。"
+            },
             "移除"
         ) {
             lifecycleScope.launch {

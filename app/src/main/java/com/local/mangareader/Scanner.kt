@@ -12,7 +12,9 @@ data class ScannedBook(
     val autoMode: Int,
     val existing: Boolean,
     /** 非空表示这是压缩包：值为压缩包条目的字符集（UTF-8 / GB18030） */
-    val charset: String? = null
+    val charset: String? = null,
+    /** 非空表示从相册选图导入：值为所选图片的 content:// uri 列表，按选择顺序 */
+    val gallery: List<String> = emptyList()
 )
 
 object Docs {

@@ -35,6 +35,12 @@ object Pages {
         val h = MessageDigest.getInstance("SHA-1").digest(zipUri.toByteArray()).joinToString("") { "%02x".format(it) }
         return File(File(ctx.filesDir, "books"), "z_" + h.take(16))
     }
+
+    /** 相册图片副本目录：按相册书的 docId 摘要分目录，和压缩包副本一样只存在应用私有目录 */
+    fun galleryDir(ctx: Context, docId: String): File {
+        val h = MessageDigest.getInstance("SHA-1").digest(docId.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(File(ctx.filesDir, "books"), "g_" + h.take(16))
+    }
 }
 
 /** 压缩包导入：流式读取，不在相册/公共目录留下任何图片 */

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application>
         <!-- 仅用于 debug 包自动化测试的本地文档提供器，release 不包含 -->
         <provider
@@ -8,5 +9,10 @@
             android:exported="true"
             android:permission="android.permission.MANAGE_DOCUMENTS"
             android:grantUriPermissions="true" />
+        <!-- 仅 debug 包：允许 adb 直接带 extra 启动导入页，用来自动化测试相册图片导入（release 不导出） -->
+        <activity
+            android:name=".ImportActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
     </application>
 </manifest>

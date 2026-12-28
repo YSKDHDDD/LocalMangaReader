@@ -36,6 +36,8 @@ class ImportActivity : ComponentActivity() {
     private lateinit var rowAdapter: RowAdapter
     private var treeUri: Uri? = null
     private var zipUris: List<String> = emptyList()
+    private var galleryUris: List<String> = emptyList()
+    private var galleryTitle: String = ""
     private lateinit var info: TextView
     private lateinit var countText: TextView
     private lateinit var importBtn: TextView
@@ -49,12 +51,15 @@ class ImportActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val s = intent.getStringExtra("tree")
         val zs = intent.getStringArrayListExtra("uris")
-        if (s == null && zs.isNullOrEmpty()) {
+        val gs = intent.getStringArrayListExtra("gallery_uris")
+        if (s == null && zs.isNullOrEmpty() && gs.isNullOrEmpty()) {
             finish()
             return
         }
         treeUri = s?.let { Uri.parse(it) }
         zipUris = zs ?: emptyList()
+        galleryUris = gs ?: emptyList()
+        galleryTitle = intent.getStringExtra("gallery_title")?.trim().orEmpty()
         if (app.privacyMode) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -160,17 +165,34 @@ class ImportActivity : ComponentActivity() {
     }
 
     private fun startScan() {
+        val isGallery = galleryUris.isNotEmpty()
         val isZip = zipUris.isNotEmpty()
-        scanText.text = if (isZip) "正在读取压缩包…" else "正在扫描文件夹…"
+        scanText.text = when {
+            isGallery -> "正在读取所选图片…"
+            isZip -> "正在读取压缩包…"
+            else -> "正在扫描文件夹…"
+        }
         lifecycleScope.launch {
             val found = withContext(Dispatchers.IO) {
                 val out = ArrayList<ScannedBook>()
-                if (isZip) {
+                if (isGallery) {
+                    val id = GalleryBooks.docId(galleryUris)
+                    out.add(
+                        ScannedBook(
+                            docId = id,
+                            title = galleryTitle.ifEmpty { "相册图片" },
+                            pages = emptyList(),
+                            autoMode = GalleryBooks.detectMode(this@ImportActivity, galleryUris),
+                            existing = app.db.findLocalBook(id) != null,
+                            gallery = galleryUris
+                        )
+                    )
+                } else if (isZip) {
                     zipUris.forEachIndexed { i, u ->
                         runOnUiThread { scanText.text = "正在读取压缩包 ${i + 1} / ${zipUris.size}…" }
                         val uri = Uri.parse(u)
                         val z = ZipBooks.scan(this@ImportActivity, uri) ?: return@forEachIndexed
-                        val existing = app.db.findZipBook(u) != null
+                        val existing = app.db.findLocalBook(u) != null
                         out.add(
                             ScannedBook(
                                 docId = u,
@@ -204,8 +226,11 @@ class ImportActivity : ComponentActivity() {
             } else {
                 recycler.visibility = View.VISIBLE
                 footer.visibility = View.VISIBLE
-                info.text = if (isZip) "找到 ${rows.size} 册 · 右侧可切换「纵向 / 横向」；确认后解压到应用私有目录，相册里看不到"
-                else "找到 ${rows.size} 册 · 右侧可切换「纵向 / 横向」，导入后在书库里也能改"
+                info.text = when {
+                    isGallery -> "已选 ${galleryUris.size} 张 · 右侧可切换「纵向 / 横向」；确认后复制到应用私有目录，不改动相册原图"
+                    isZip -> "找到 ${rows.size} 册 · 右侧可切换「纵向 / 横向」；确认后解压到应用私有目录，相册里看不到"
+                    else -> "找到 ${rows.size} 册 · 右侧可切换「纵向 / 横向」，导入后在书库里也能改"
+                }
                 updateFooter()
             }
         }
@@ -241,18 +266,52 @@ class ImportActivity : ComponentActivity() {
         }
     }
 
-    /** 导入一册：文件夹的书直接写数据库；压缩包先解压到应用私有目录再入库。需在 IO 线程调用 */
+    /** 导入一册：文件夹的书直接写数据库；压缩包解压、相册图片复制到应用私有目录再入库。需在 IO 线程调用 */
     private fun importOne(r: Row): Boolean {
         val b = r.book
         var madeDir: File? = null
         return try {
             val cs = b.charset
-            if (cs != null) {
+            if (b.gallery.isNotEmpty()) {
+                // 相册图片：按选择顺序复制到私有目录，页面是私有目录里的普通文件
+                val dir = Pages.galleryDir(this, b.docId)
+                val exist = app.db.findLocalBook(b.docId)
+                val oldDocs = if (exist != null) app.db.pageEntries(exist.id).map { it.docId } else emptyList()
+                if (exist != null && oldDocs.size == b.gallery.size && dir.isDirectory &&
+                    oldDocs.isNotEmpty() && oldDocs.all { File(dir, it).isFile }
+                ) {
+                    app.db.refreshBook(exist.id, b.title, r.mode, oldDocs)
+                    return true
+                }
+                runOnUiThread { scanText.text = "正在复制《${b.title}》…" }
+                if (dir.exists()) dir.deleteRecursively()
+                if (!dir.mkdirs()) return false
+                madeDir = dir
+                val total = b.gallery.size
+                val files = GalleryBooks.copy(this, b.gallery, dir) { done, tot ->
+                    if (done == 1 || done == tot || done % 5 == 0) {
+                        runOnUiThread { scanText.text = "正在复制《${b.title}》 $done / $tot" }
+                    }
+                }
+                if (files == null || files.isEmpty()) {
+                    runCatching { dir.deleteRecursively() }
+                    madeDir = null
+                    return false
+                }
+                val tree = Pages.localTree(dir)
+                if (exist != null) {
+                    app.db.refreshBook(exist.id, b.title, r.mode, files)
+                } else {
+                    app.db.insertBook(tree, b.docId, b.title, r.mode, files)
+                }
+                madeDir = null
+                true
+            } else if (cs != null) {
                 // 压缩包：解压到私有目录，页面是私有目录里的普通文件
                 val uriStr = b.docId
                 val uri = Uri.parse(uriStr)
                 val dir = Pages.zipDir(this, uriStr)
-                val exist = app.db.findZipBook(uriStr)
+                val exist = app.db.findLocalBook(uriStr)
                 val oldDocs = if (exist != null) app.db.pageEntries(exist.id).map { it.docId } else emptyList()
                 if (exist != null && oldDocs.size == b.pages.size &&
                     dir.isDirectory && oldDocs.isNotEmpty() && oldDocs.all { File(dir, it).isFile }
@@ -362,7 +421,8 @@ class ImportActivity : ComponentActivity() {
             val r = rows[position]
             val c = holder.row.context
             holder.title.text = r.book.title
-            holder.sub.text = "${r.book.pages.size} 页" + if (r.book.existing) " · 已导入，再次导入会刷新目录" else ""
+            val pageCount = if (r.book.gallery.isNotEmpty()) r.book.gallery.size else r.book.pages.size
+            holder.sub.text = "$pageCount 页" + if (r.book.existing) " · 已导入，再次导入会刷新目录" else ""
             holder.cb.setOnCheckedChangeListener(null)
             holder.cb.isChecked = r.checked
             holder.cb.setOnCheckedChangeListener { _, v ->

@@ -110,11 +110,11 @@ class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
         return null
     }
 
-    /** 压缩包导入的书：doc_id 存原始压缩包 uri，tree_uri 以 local: 开头 */
-    fun findZipBook(zipUri: String): Book? {
+    /** 存于应用私有目录的书（压缩包解压副本、相册图片副本）：doc_id 记录来源，tree_uri 以 local: 开头 */
+    fun findLocalBook(docId: String): Book? {
         readableDatabase.rawQuery(
             "SELECT $cols FROM books WHERE doc_id=? AND tree_uri LIKE 'local:%' LIMIT 1",
-            arrayOf(zipUri)
+            arrayOf(docId)
         ).use { c ->
             if (c.moveToFirst()) return read(c)
         }

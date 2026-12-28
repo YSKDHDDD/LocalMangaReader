@@ -20,7 +20,7 @@
 - 技术栈：Kotlin + 原生 View（无 Compose、无第三方 SDK、无统计/广告/网络库）
 - 体积：release 安装包约 **291 KB**
 - 当前版本：**v1.8**（`versionCode 10 / versionName 1.8`）
-- 安装包位置：`dist/本地漫画-v1.8-release.apk`
+- 安装包位置：`dist/本地漫画-v1.8-release.apk`（最新）；`dist/本地漫画-v1.7-release.apk`（历史版本，保留）
 - 📥 直接下载：[GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases)（APK 文件按版本命名：`LocalMangaReader-vX.Y.apk`）
 
 ---
@@ -104,7 +104,7 @@
 
 ## 三、使用说明
 
-1. **安装**：到 [GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases) 下载对应版本的 APK（或使用仓库内的 `dist/本地漫画-v1.8-release.apk`），传到手机安装。与旧版本签名一致，可直接覆盖安装，书库、阅读进度、分类都会保留。
+1. **安装**：到 [GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases) 下载对应版本的 APK（或使用仓库内的 `dist/` 目录，`本地漫画-v1.8-release.apk` 为最新版，`本地漫画-v1.7-release.apk` 为保留的历史版本），传到手机安装。与旧版本签名一致，可直接覆盖安装，书库、阅读进度、分类都会保留。
 2. **导入漫画**
    - 书库底部点「导入文件夹」→ 选择漫画所在的根目录 → 在导入页勾选要导入的册、按需调整纵向/横向 → 点导入。
    - 或点「导入压缩包」→ 在系统文件选择器里多选 zip/cbz → 同上。
@@ -229,6 +229,17 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 | v1.6 | 横向自动翻页（间隔可调）、图片放大查看（双指张开触发、捏合/拖动/双击） |
 | v1.7 | 黑图问题优化：离窗重解、解码降级重试、渐进式 JPEG 整张兜底、位图回收补全、无法显示/加载中占位提示与点按重试 |
 | v1.8 | 新增相册图片导入：零权限系统照片选择器多选（旧系统自动回退文件选择器）、命名弹窗、按选择顺序原样复制到私有目录、自动识别纵横向、重复导入复用与刷新 |
+
+### 历史版本（保留可下载）
+
+旧版本的版本说明与安装包都会保留，不删除、不覆盖，方便回退或对比。
+
+| 版本 | 仓库内安装包 | GitHub Release 下载 | 版本说明 |
+| --- | --- | --- | --- |
+| v1.8（最新） | `dist/本地漫画-v1.8-release.apk`<br>SHA-256 `c7d4bedf…3d25ab2e` | [LocalMangaReader-v1.8.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v1.8/LocalMangaReader-v1.8.apk) | [v1.8 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v1.8)：相册图片导入（零权限）、命名弹窗、按选择顺序原样复制、自动识别纵横向 |
+| **v1.7**（保留） | `dist/本地漫画-v1.7-release.apk`<br>SHA-256 `c18990d9…e89740e6` | [LocalMangaReader-v1.7.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v1.7/LocalMangaReader-v1.7.apk) | [v1.7 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v1.7)：**黑图问题优化**——横向页面滑回自动重新解码；解码失败自动降采样 / 换省内存格式重试；渐进式 JPEG 等特殊格式自动降级整张显示；补全取消解码时的位图回收；无法显示提示「第 N 页图片无法显示 · 点按重试」、加载超过 0.25 秒显示「加载中…」；压缩包解压到应用私有目录，不写入相册 |
+
+> v1.7 安装包：293,559 字节。与 v1.8 签名一致，可从 v1.7 直接覆盖升级到 v1.8；如需回退到 v1.7，Android 系统通常不允许直接安装低版本，需要先卸载 v1.8（会清空书库与私有副本，相册原图、原压缩包不受影响）或使用 `adb install -r -d`。v1.8 未改动数据库结构，相册导入书与压缩包书同样存放在应用私有目录。
 
 ---
 

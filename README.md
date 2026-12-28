@@ -147,6 +147,7 @@
 │     │  └─ res/                       图标、主题、字符串（应用名「本地漫画」）
 │     └─ debug/                        仅调试构建：测试用 DocumentsProvider（release 不包含）
 ├─ dist/                               发布用 APK
+├─ LICENSE                             MIT 开源协议
 └─ build.gradle.kts / settings.gradle.kts / gradle.properties / README.md
 ```
 
@@ -219,3 +220,9 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 - 压缩包书解压副本存于应用私有目录，会占用与图片总量相近的空间；卸载或清除应用数据会清空书库与副本（原压缩包不受影响）。
 - 双指捏合、双击放大等手势在模拟器上无法用 adb 注入，主要通过代码逻辑与按钮路径验证，真机手感建议实际体验后反馈。
 - 页面移除是“从本书隐藏”，不会物理删除私有目录里的对应图片文件。
+
+---
+
+## 八、许可证
+
+本项目基于 [MIT License](LICENSE) 开源，Copyright © 2026 YSKDHDDD。你可以自由使用、修改和分发，但需保留原始版权声明与许可声明。

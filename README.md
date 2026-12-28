@@ -21,6 +21,7 @@
 - 体积：release 安装包约 **287 KB**
 - 当前版本：**v1.7**（`versionCode 9 / versionName 1.7`）
 - 安装包位置：`dist/本地漫画-v1.7-release.apk`
+- 📥 直接下载：[GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases/latest)（APK 文件：`LocalMangaReader-v1.7.apk`）
 
 ---
 
@@ -100,7 +101,7 @@
 
 ## 三、使用说明
 
-1. **安装**：把 `dist/本地漫画-v1.7-release.apk` 传到手机安装。与旧版本签名一致，可直接覆盖安装，书库、阅读进度、分类都会保留。
+1. **安装**：到 [GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases/latest) 下载 `LocalMangaReader-v1.7.apk`（或仓库内的 `dist/本地漫画-v1.7-release.apk`），传到手机安装。与旧版本签名一致，可直接覆盖安装，书库、阅读进度、分类都会保留。
 2. **导入漫画**
    - 书库底部点「导入文件夹」→ 选择漫画所在的根目录 → 在导入页勾选要导入的册、按需调整纵向/横向 → 点导入。
    - 或点「导入压缩包」→ 在系统文件选择器里多选 zip/cbz → 同上。

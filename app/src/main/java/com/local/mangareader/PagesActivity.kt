@@ -113,14 +113,14 @@ class PagesActivity : ComponentActivity() {
         // 正常 / 已移除 切换（有已移除页面时才出现）
         tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = roundBg(C.surfaceHi, 12)
+            background = roundBg(C.surface, 14, C.line, 1)
             setPadding(dp(3), dp(3), dp(3), dp(3))
             visibility = View.GONE
         }
         tabNormal = segTab()
         tabRemoved = segTab()
-        tabRow.addView(tabNormal, lp(0, dp(36), 1f))
-        tabRow.addView(tabRemoved, lp(0, dp(36), 1f))
+        tabRow.addView(tabNormal, lp(0, dp(38), 1f))
+        tabRow.addView(tabRemoved, lp(0, dp(38), 1f))
         tabNormal.setOnClickListener { switchTab(false) }
         tabRemoved.setOnClickListener { switchTab(true) }
         root.addView(tabRow, lp(MP, WC).apply { setMargins(dp(16), dp(4), dp(16), 0) })
@@ -153,11 +153,11 @@ class PagesActivity : ComponentActivity() {
         bottom.addView(countView, lp(0, WC, 1f))
         actionBtn = tv("删除所选", 15f, C.onAccent, true).apply {
             gravity = Gravity.CENTER
-            background = roundBg(C.accent, 13)
-            setPadding(dp(22), 0, dp(22), 0)
+            background = rippleRoundBg(C.accent, 14, null, 1, 0x33000000)
+            setPadding(dp(24), 0, dp(24), 0)
             setOnClickListener { onAction() }
         }
-        bottom.addView(actionBtn, lp(WC, dp(48)))
+        bottom.addView(actionBtn, lp(WC, dp(46)))
         root.addView(bottom, lp(MP, WC))
 
         updateUi()
@@ -216,7 +216,7 @@ class PagesActivity : ComponentActivity() {
     }
 
     private fun paintTab(v: TextView, on: Boolean) {
-        v.background = if (on) roundBg(C.accent, 9) else null
+        v.background = if (on) roundBg(C.accent, 10) else null
         v.setTextColor(if (on) C.onAccent else C.dim)
     }
 
@@ -343,13 +343,13 @@ class PagesActivity : ComponentActivity() {
                     setMargins(c.dp(1), c.dp(1), c.dp(1), c.dp(1))
                 }
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                background = c.roundBg(C.surface, 10)
+                background = c.roundBg(C.surface, 12)
                 clipToOutline = true
             }
             cell.addView(img)
             val border = View(c).apply {
                 layoutParams = FrameLayout.LayoutParams(MP, MP)
-                background = c.roundBg(0x00000000, 10, C.accent, 2.5f)
+                background = c.roundBg(0x00000000, 12, C.accent, 2.5f)
                 visibility = View.GONE
             }
             cell.addView(border)

@@ -2,11 +2,14 @@ package com.local.mangareader
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.icu.text.Collator
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -16,14 +19,15 @@ import java.util.Locale
 
 /** 调色板：深色底、单一琥珀色强调，保证阅读时只看到画面 */
 object C {
-    val bg = 0xFF0E0F12.toInt()
-    val surface = 0xFF1A1C21.toInt()
-    val surfaceHi = 0xFF24272E.toInt()
-    val text = 0xFFF2F3F5.toInt()
-    val dim = 0xFF8B9099.toInt()
-    val accent = 0xFFF0B24A.toInt()
-    val onAccent = 0xFF15161A.toInt()
-    val line = 0xFF2A2D34.toInt()
+    val bg = 0xFF0C0D10.toInt()
+    val surface = 0xFF16181D.toInt()
+    val surfaceHi = 0xFF22252C.toInt()
+    val text = 0xFFF3F4F6.toInt()
+    val dim = 0xFF8E949E.toInt()
+    val accent = 0xFFF2B450.toInt()
+    val onAccent = 0xFF141518.toInt()
+    val line = 0xFF2B2F37.toInt()
+    val danger = 0xFFEF7070.toInt()
 }
 
 const val MP = ViewGroup.LayoutParams.MATCH_PARENT
@@ -44,7 +48,7 @@ fun drawPageHint(canvas: Canvas, w: Int, h: Int, title: String, sub: String?, de
     } else {
         val dy = 13f * density
         canvas.drawText(title, cx, cy - dy - (p.ascent() + p.descent()) / 2f, p)
-        p.color = 0xFF8B9099.toInt()
+        p.color = 0xFF8E949E.toInt()
         p.textSize = 12.5f * density
         canvas.drawText(sub, cx, cy + dy - (p.ascent() + p.descent()) / 2f, p)
     }
@@ -60,6 +64,34 @@ fun Context.roundBg(color: Int, radiusDp: Number, strokeColor: Int? = null, stro
     g.setColor(color)
     if (strokeColor != null) g.setStroke(dp(strokeDp), strokeColor)
     return g
+}
+
+/** 圆角背景 + 水波纹点击反馈；rippleColor 太亮时可传更淡的值 */
+fun Context.rippleRoundBg(
+    color: Int,
+    radiusDp: Number,
+    strokeColor: Int? = null,
+    strokeDp: Number = 1,
+    rippleColor: Int = 0x24FFFFFF
+): RippleDrawable {
+    return RippleDrawable(
+        ColorStateList.valueOf(rippleColor),
+        roundBg(color, radiusDp, strokeColor, strokeDp),
+        null
+    )
+}
+
+/** 弹窗标题统一字号与颜色 */
+fun dialogTitle(ctx: Context, text: String): TextView = ctx.tv(text, 18f, C.text, true).apply {
+    maxLines = 2
+    ellipsize = TextUtils.TruncateAt.END
+    setLineSpacing(0f, 1.15f)
+}
+
+/** 弹窗正文容器：四周留白一致 */
+fun dialogBox(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
+    orientation = LinearLayout.VERTICAL
+    setPadding(ctx.dp(24), ctx.dp(22), ctx.dp(24), ctx.dp(6))
 }
 
 fun Context.mediumTypeface(): Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -127,9 +159,16 @@ fun compareTitles(a: String, b: String): Int {
 }
 
 fun confirmDialog(ctx: Context, title: String, message: String, positive: String, onPositive: () -> Unit) {
+    val box = dialogBox(ctx)
+    box.addView(dialogTitle(ctx, title))
+    box.addView(
+        ctx.tv(message, 14f, C.dim).apply {
+            setLineSpacing(0f, 1.45f)
+            setPadding(0, ctx.dp(10), 0, 0)
+        }
+    )
     val d = AlertDialog.Builder(ctx, R.style.AppDialog)
-        .setTitle(title)
-        .setMessage(message)
+        .setView(box)
         .setNegativeButton("取消", null)
         .setPositiveButton(positive) { _, _ -> onPositive() }
         .create()

@@ -146,18 +146,18 @@ class ImportActivity : ComponentActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(8), dp(16), dp(14))
+            setPadding(dp(22), dp(8), dp(16), dp(12))
             visibility = View.GONE
         }
         countText = tv("已选 0 册", 13f, C.dim)
         bar.addView(countText, lp(0, WC, 1f))
         importBtn = tv("导入", 15f, C.onAccent, true).apply {
             gravity = Gravity.CENTER
-            background = roundBg(C.accent, 13)
-            setPadding(dp(22), 0, dp(22), 0)
+            background = rippleRoundBg(C.accent, 14, null, 1, 0x33000000)
+            setPadding(dp(24), 0, dp(24), 0)
             setOnClickListener { doImport() }
         }
-        bar.addView(importBtn, lp(WC, dp(48)))
+        bar.addView(importBtn, lp(WC, dp(46)))
         footer = bar
         root.addView(bar, lp(MP, WC))
 
@@ -372,14 +372,18 @@ class ImportActivity : ComponentActivity() {
             val row = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(c.dp(4), c.dp(10), c.dp(8), c.dp(10))
-                background = c.roundBg(C.surface, 16)
+                setPadding(c.dp(6), c.dp(10), c.dp(10), c.dp(10))
+                background = c.rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
                 layoutParams = RecyclerView.LayoutParams(MP, WC).apply {
                     setMargins(c.dp(16), c.dp(5), c.dp(16), c.dp(5))
                 }
             }
+            val cbTint = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(C.accent, 0xFF6C7380.toInt())
+            )
             val cb = CheckBox(c).apply {
-                buttonTintList = ColorStateList.valueOf(C.accent)
+                buttonTintList = cbTint
                 scaleX = 1.05f
                 scaleY = 1.05f
             }
@@ -400,7 +404,7 @@ class ImportActivity : ComponentActivity() {
 
             val seg = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
-                background = c.roundBg(C.surfaceHi, 10)
+                background = c.roundBg(C.surfaceHi, 11)
                 setPadding(c.dp(3), c.dp(3), c.dp(3), c.dp(3))
             }
             val segV = c.tv("纵向", 13f, C.dim).apply {
@@ -429,6 +433,8 @@ class ImportActivity : ComponentActivity() {
                 r.checked = v
                 updateFooter()
             }
+            // 点整张卡片也能勾选 / 取消，不必瞄准小方框
+            holder.row.setOnClickListener { holder.cb.toggle() }
             paintSeg(c, holder.segV, r.mode == MODE_VERTICAL)
             paintSeg(c, holder.segH, r.mode == MODE_HORIZONTAL)
             holder.segV.setOnClickListener { pick(holder, r, MODE_VERTICAL) }

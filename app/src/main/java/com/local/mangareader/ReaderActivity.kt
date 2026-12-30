@@ -595,7 +595,8 @@ class ReaderActivity : ComponentActivity() {
             vertical -> "自动滚动"
             else -> "自动翻页"
         }
-        b.background = if (autoOn) roundBg(C.accent, 12) else roundBg(C.surfaceHi, 12, C.line, 1)
+        b.background = if (autoOn) rippleRoundBg(C.accent, 12, null, 1, 0x33000000)
+        else rippleRoundBg(C.surfaceHi, 12, C.line, 1)
         b.setTextColor(if (autoOn) C.onAccent else C.text)
     }
 
@@ -673,7 +674,7 @@ class ReaderActivity : ComponentActivity() {
         val close = tv("关闭", 13.5f, C.text, true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(9), dp(16), dp(9))
-            background = roundBg(0x99000000.toInt(), 18, 0x33FFFFFF, 1)
+            background = rippleRoundBg(0x99000000.toInt(), 18, 0x33FFFFFF, 1, 0x33FFFFFF)
             setOnClickListener { closeZoom() }
         }
         val tip = tv("双指缩放 · 拖动查看 · 双击快速放大", 12f, C.text).apply {
@@ -807,8 +808,9 @@ class ReaderActivity : ComponentActivity() {
         }
         top.addView(tbTitle, lp(0, WC, 1f))
         tbPage = tv("", 13f, C.accent, true).apply {
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            rippleBackground()
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rippleRoundBg(0x26F2B450, 14, null, 1, 0x40F2B450)
             setOnClickListener { showJumpDialog() }
         }
         top.addView(tbPage)
@@ -903,19 +905,20 @@ class ReaderActivity : ComponentActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         }
-        val bBack = toolButton("返回书库", accent = true) { finish() }
-        val bJump = toolButton("跳页") { showJumpDialog() }
-        val bAuto = toolButton("自动滚动") { toggleAuto() }
-        val bMode = toolButton("") { toggleMode() }
-        val bDir = toolButton("") { toggleDir() }
+        val bBack = toolButton("返回书库", accent = true, padH = 4) { finish() }
+        val bJump = toolButton("跳页", padH = 4) { showJumpDialog() }
+        val bAuto = toolButton("自动滚动", padH = 4) { toggleAuto() }
+        val bMode = toolButton("", padH = 4) { toggleMode() }
+        val bDir = toolButton("", padH = 4) { toggleDir() }
         tbMode = bMode
         tbDir = bDir
         tbAuto = bAuto
-        btns.addView(bBack, lp(WC, dp(48)))
-        btns.addView(bJump, lp(WC, dp(48)).apply { marginStart = dp(6) })
-        btns.addView(bAuto, lp(WC, dp(48)).apply { marginStart = dp(6) })
-        btns.addView(bMode, lp(WC, dp(48)).apply { marginStart = dp(6) })
-        btns.addView(bDir, lp(WC, dp(48)).apply { marginStart = dp(6) })
+        // 等宽排列，横向模式下 5 个按钮也不会挤到出屏或换行
+        btns.addView(bBack, lp(0, dp(46), 1f))
+        btns.addView(bJump, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
+        btns.addView(bAuto, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
+        btns.addView(bMode, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
+        btns.addView(bDir, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
         bottom.addView(btns, lp(MP, WC))
         col.addView(bottom, lp(MP, WC))
 
@@ -929,11 +932,13 @@ class ReaderActivity : ComponentActivity() {
         }
     }
 
-    private fun toolButton(text: String, accent: Boolean = false, onClick: () -> Unit): TextView {
-        return tv(text, 13.5f, if (accent) C.onAccent else C.text, true).apply {
+    private fun toolButton(text: String, accent: Boolean = false, padH: Int = 12, onClick: () -> Unit): TextView {
+        return tv(text, 13f, if (accent) C.onAccent else C.text, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(11), 0, dp(11), 0)
-            background = if (accent) roundBg(C.accent, 12) else roundBg(C.surfaceHi, 12, C.line, 1)
+            maxLines = 1
+            setPadding(dp(padH), 0, dp(padH), 0)
+            background = if (accent) rippleRoundBg(C.accent, 12, null, 1, 0x33000000)
+            else rippleRoundBg(C.surfaceHi, 12, C.line, 1)
             setOnClickListener { onClick() }
         }
     }
@@ -942,7 +947,7 @@ class ReaderActivity : ComponentActivity() {
         tbTitle?.text = book?.title ?: ""
         updatePageLabel()
         val vertical = mode == MODE_VERTICAL
-        tbMode?.text = if (vertical) "切换为横向" else "切换为纵向"
+        tbMode?.text = if (vertical) "切为横向" else "切为纵向"
         tbDir?.text = if (rtl) "从右往左" else "从左往右"
         tbDir?.visibility = if (vertical) View.GONE else View.VISIBLE
         tbAuto?.visibility = View.VISIBLE

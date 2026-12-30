@@ -245,7 +245,7 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 
 | 版本 | 仓库内安装包 | GitHub Release 下载 | 版本说明 |
 | --- | --- | --- | --- |
-| v2.1（最新） | `dist/本地漫画-v2.1-release.apk`<br>SHA-256 `d5509926…578fff1`（306,663 字节） | 仓库内文件（GitHub Release 待发布） | 搜索书名、复制书名、2 列大封面宫格与大列表、移除导入图片入口 |
+| v2.1（最新） | `dist/本地漫画-v2.1-release.apk`<br>SHA-256 `d5509926…578fff1`（306,663 字节） | [LocalMangaReader-v2.1.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.1/LocalMangaReader-v2.1.apk) | [v2.1 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.1)：搜索书名、复制书名、2 列大封面宫格与大列表、移除导入图片入口 |
 | v2.0 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `f67f39f9…b856967`（306,803 字节） | [LocalMangaReader-v2.0.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.0/LocalMangaReader-v2.0.apk) | [v2.0 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.0)：封面宫格书库与列表切换、宫格进度角标、长按底部操作面板 |
 | v1.9 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `a3cf8396…66c5a44e`（301,423 字节） | [LocalMangaReader-v1.9.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v1.9/LocalMangaReader-v1.9.apk) | [v1.9 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v1.9)：界面优化：书标 Logo、空状态重做、圆角封面与进度条、悬浮导入栏、统一圆角弹窗与隐私开关、阅读器按钮等宽自适应与页码胶囊、导入页整卡可勾选 |
 | v1.8 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `c7d4bedf…3d25ab2e`（298,087 字节） | [LocalMangaReader-v1.8.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v1.8/LocalMangaReader-v1.8.apk) | [v1.8 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v1.8)：相册图片导入（零权限）、命名弹窗、按选择顺序原样复制、自动识别纵横向 |

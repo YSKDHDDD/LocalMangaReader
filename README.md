@@ -170,6 +170,9 @@
 │     │  └─ res/                       图标、主题、字符串（应用名「本地漫画」）
 │     └─ debug/                        仅调试构建：测试用 DocumentsProvider、临时导出的导入页测试钩子（release 不包含）
 ├─ dist/                               发布用 APK（仓库内只保留最新两个版本）
+├─ tools/
+│  ├─ release.ps1                      一键发版脚本：升版本号、构建、dist 保留策略、更新 README、提交/推送/建 Release
+│  └─ publish_github.py                调用 GitHub API 创建/更新 Release 并上传 APK（仅用 Python 标准库）
 ├─ LICENSE                             MIT 开源协议
 └─ build.gradle.kts / settings.gradle.kts / gradle.properties / README.md
 ```
@@ -214,6 +217,32 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 如果工程路径包含中文，可先把工程目录映射成英文路径（例如用目录联接）再构建。`local.properties` 中的 `sdk.dir` 指向你本机 SDK 位置，通常不提交到版本库。
 
 产物：`app/build/outputs/apk/release/app-release.apk`（release 开启 R8 混淆与资源压缩，使用 debug 签名以便直接覆盖安装）。
+
+### 发布（脚本）
+
+`tools/release.ps1` 把发版流程固化为一条命令：`versionCode` 自动 +1 并写入新 `versionName` → 编译 release → 复制到 `dist/本地漫画-vX.Y-release.apk`（dist 只保留最新两个安装包）→ 计算大小与 SHA-256 → 更新 README（顶部版本信息、使用说明、版本记录、历史版本表、保留策略）→ 本地提交；加 `-Publish` 时继续推送 `main`，并调用 `tools/publish_github.py` 创建/更新 GitHub Release、上传 `LocalMangaReader-vX.Y.apk`（Release 正文会自动带上安装包名、大小与 SHA-256）。
+
+```powershell
+# 只做本地发布物（不推送、不建 Release）
+.\tools\release.ps1 -Version 2.2 -Summary "一句话更新说明（写入 README 表格）" -NotesFile .\notes-v2.2.md
+
+# 完整发布：构建、提交、推送 main、创建/更新 GitHub Release 并上传 APK
+.\tools\release.ps1 -Version 2.2 -Summary "一句话更新说明" -NotesFile .\notes-v2.2.md -Publish
+
+# 已经构建过，只复用现有 APK 更新 README 并发布
+.\tools\release.ps1 -Version 2.2 -Summary "一句话更新说明" -NotesFile .\notes-v2.2.md -SkipBuild -Publish
+```
+
+参数说明：
+
+- `-Version`（必填）：版本号，`2.2` 或 `v2.2`；若未带 `-Publish` 而该版本 tag 已存在会拒绝执行，避免误重发
+- `-Summary`：一句话说明（写入 README 版本记录与历史版本表）；不传时取 `-Notes` / `-NotesFile` 的第一行
+- `-Notes` / `-NotesFile`：Release 说明正文（Markdown，UTF-8）；安装包名、字节数、SHA-256 会自动加在正文开头
+- `-SkipBuild`：不重新编译，复用 `dist/` 里已有的目标版本 APK（要求 `app/build.gradle.kts` 已是该版本）
+- `-Publish`：提交后推送 `main` 并创建/更新 GitHub Release、上传 APK（需要本机 `python`，且 git 已配置 GitHub 凭据；同名 Release 会更新说明，同名资产会按哈希判断是否替换）
+- `-NoCommit`：只更新文件，不自动提交
+- 可选覆盖：`-GradleBat`（gradle.bat 路径）、`-BuildProject`（传给 Gradle 的工程路径；工程路径含中文时默认改用 `E:\AndroidDev\proj` 目录联接）、`-RepoRoot`
+- 构建环境：沿用 `JAVA_HOME`、`ANDROID_SDK_ROOT` / `ANDROID_HOME`、`ANDROID_USER_HOME`、`GRADLE_USER_HOME`；未设置时回退到本机默认的 `E:\AndroidDev\...` 路径
 
 ### 测试方式
 

@@ -11,6 +11,9 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipInputStream
 
+/** 旧版「从相册导入图片」生成的书的 docId 前缀；现已移除该导入入口，仅用于识别书库里已有的这类书 */
+const val GALLERY_DOC_PREFIX = "gallery:"
+
 /**
  * 页面地址解析：
  * - 文件夹导入的书：treeUri 是 SAF tree，页面用 DocumentsContract 拼出 content://
@@ -34,12 +37,6 @@ object Pages {
     fun zipDir(ctx: Context, zipUri: String): File {
         val h = MessageDigest.getInstance("SHA-1").digest(zipUri.toByteArray()).joinToString("") { "%02x".format(it) }
         return File(File(ctx.filesDir, "books"), "z_" + h.take(16))
-    }
-
-    /** 相册图片副本目录：按相册书的 docId 摘要分目录，和压缩包副本一样只存在应用私有目录 */
-    fun galleryDir(ctx: Context, docId: String): File {
-        val h = MessageDigest.getInstance("SHA-1").digest(docId.toByteArray()).joinToString("") { "%02x".format(it) }
-        return File(File(ctx.filesDir, "books"), "g_" + h.take(16))
     }
 }
 

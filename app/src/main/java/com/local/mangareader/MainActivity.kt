@@ -2,9 +2,12 @@ package com.local.mangareader
 
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.text.TextUtils
@@ -12,6 +15,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -21,11 +26,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -33,9 +38,6 @@ import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -45,6 +47,8 @@ class MainActivity : ComponentActivity() {
     private var categories: List<Category> = emptyList()
     private var bookCats: Map<Long, Set<Long>> = emptyMap()
     private var filter: Long = FILTER_ALL
+    /** 搜索框里的原始文字；按空格分词后要求书名包含全部关键词 */
+    private var query: String = ""
     private lateinit var listAdapter: BookAdapter
     private lateinit var gridAdapter: GridAdapter
     private lateinit var list: RecyclerView
@@ -53,6 +57,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var subtitle: TextView
     private lateinit var sortBtn: TextView
     private lateinit var viewBtn: TextView
+    private lateinit var searchWrap: View
+    private lateinit var searchInput: EditText
+    private lateinit var searchClear: ImageView
     private lateinit var chipScroll: HorizontalScrollView
     private lateinit var chipBox: LinearLayout
     private lateinit var filterEmpty: TextView
@@ -81,14 +88,6 @@ class MainActivity : ComponentActivity() {
                     .putStringArrayListExtra("uris", ArrayList(uris.map { it.toString() }))
             )
         }
-    }
-
-    /**
-     * 从系统相册/照片选择器多选图片：Android 13+ 用系统照片选择器，旧系统自动回退到系统文件选择器。
-     * 两种方式都不需要申请存储权限，只能读到用户亲手选中的图片。
-     */
-    private val pickImages = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-        if (!uris.isNullOrEmpty()) promptGalleryTitle(uris)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -141,6 +140,67 @@ class MainActivity : ComponentActivity() {
             ellipsize = TextUtils.TruncateAt.END
         }
         col.addView(subtitle, lp(MP, WC))
+
+        // 搜索栏：圆角搜索框，输入即按书名筛选（空格分词，需全部命中）
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(2), dp(16), dp(8))
+        }
+        val searchPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundBg(C.surface, 18, C.line, 1)
+            setPadding(dp(12), 0, dp(4), 0)
+        }
+        searchPill.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_search)
+            imageTintList = ColorStateList.valueOf(C.dim)
+        }, lp(dp(17), dp(17)))
+        searchInput = EditText(this).apply {
+            hint = "搜索漫画名称"
+            setHintTextColor(C.dim)
+            setTextColor(C.text)
+            textSize = 14.5f
+            isSingleLine = true
+            background = null
+            includeFontPadding = false
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding(dp(8), 0, dp(8), 0)
+            doAfterTextChanged { s ->
+                val q = s?.toString().orEmpty()
+                if (query != q) {
+                    query = q
+                    if (::searchClear.isInitialized) {
+                        searchClear.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
+                    }
+                    applyViewState()
+                }
+            }
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                    hideKeyboard()
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        searchPill.addView(searchInput, lp(0, dp(42), 1f))
+        searchClear = ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            imageTintList = ColorStateList.valueOf(C.dim)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            rippleBackground()
+            visibility = View.GONE
+            setOnClickListener {
+                if (searchInput.text.isNotEmpty()) searchInput.setText("") else hideKeyboard()
+            }
+        }
+        searchPill.addView(searchClear, lp(dp(34), dp(34)))
+        searchRow.addView(searchPill, lp(MP, WC))
+        searchWrap = searchRow
+        col.addView(searchRow, lp(MP, WC))
 
         // 分类筛选条：全部 / 未分类 / 各分类 / ＋ 分类
         chipScroll = HorizontalScrollView(this).apply {
@@ -198,7 +258,6 @@ class MainActivity : ComponentActivity() {
             }
         bar.addView(dockBtn("导入文件夹", false) { pickFolder.launch(null) }, lp(0, dp(46), 1f))
         bar.addView(dockBtn("导入压缩包", true) { pickZips.launch(arrayOf("*/*")) }, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
-        bar.addView(dockBtn("导入图片", false) { pickGalleryImages() }, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
         dockWrap.addView(bar, lp(MP, WC))
         bottomBar = dockWrap
         col.addView(dockWrap, lp(MP, WC))
@@ -210,9 +269,9 @@ class MainActivity : ComponentActivity() {
     private fun applyLayoutMode() {
         val grid = app.libraryGrid
         if (grid) {
-            list.layoutManager = GridLayoutManager(this, 3)
+            list.layoutManager = GridLayoutManager(this, 2)
             list.adapter = gridAdapter
-            list.setPadding(dp(10), dp(2), dp(10), dp(14))
+            list.setPadding(dp(12), dp(4), dp(12), dp(16))
         } else {
             list.layoutManager = LinearLayoutManager(this)
             list.adapter = listAdapter
@@ -260,7 +319,7 @@ class MainActivity : ComponentActivity() {
             lp(WC, WC).apply { topMargin = dp(18) }
         )
         box.addView(
-            tv("把漫画文件夹、压缩包或相册图片加进来。\n压缩包和相册图片只复制到应用私有目录，\n不会出现在相册里；全部内容都不上传、不外传。", 13f, C.dim).apply {
+            tv("把漫画文件夹或压缩包加进来。\n压缩包只复制到应用私有目录，\n不会出现在相册里；全部内容都不上传、不外传。", 13f, C.dim).apply {
                 gravity = Gravity.CENTER
                 setLineSpacing(0f, 1.45f)
                 setPadding(0, dp(10), 0, 0)
@@ -275,62 +334,15 @@ class MainActivity : ComponentActivity() {
         }
         col.addView(emptyBtn("选择文件夹", false) { pickFolder.launch(null) }, lp(MP, dp(50)))
         col.addView(emptyBtn("选择压缩包", true) { pickZips.launch(arrayOf("*/*")) }, lp(MP, dp(50)).apply { topMargin = dp(10) })
-        col.addView(emptyBtn("从相册选择图片", false) { pickGalleryImages() }, lp(MP, dp(50)).apply { topMargin = dp(10) })
         box.addView(col, lp(MP, WC).apply { topMargin = dp(26) })
         return box
     }
 
-    private fun pickGalleryImages() {
-        try {
-            pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        } catch (e: Exception) {
-            Toast.makeText(this, "当前系统没有可用的图片选择器", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    /** 选完相册图片后先让用户起个名字（默认带日期时间），再进入导入页确认方向 */
-    private fun promptGalleryTitle(uris: List<Uri>) {
-        val def = "相册图片 " + SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date())
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(12), dp(24), dp(2))
-        }
-        val ed = EditText(this).apply {
-            setText(def)
-            setSelection(def.length)
-            setTextColor(C.text)
-            textSize = 15f
-            maxLines = 1
-            inputType = InputType.TYPE_CLASS_TEXT
-            background = roundBg(C.surfaceHi, 10, C.line, 1)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        box.addView(ed, lp(MP, WC))
-        box.addView(
-            tv("已选 ${uris.size} 张 · 按选择顺序排列，导入时复制到应用私有目录，不改动相册原图", 12f, C.dim).apply {
-                setLineSpacing(0f, 1.3f)
-                setPadding(dp(2), dp(10), dp(2), 0)
-            },
-            lp(MP, WC)
-        )
-        val d = AlertDialog.Builder(this, R.style.AppDialog)
-            .setTitle("给这本漫画起个名字")
-            .setView(box)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("下一步", null)
-            .create()
-        d.show()
-        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(C.accent)
-        d.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(C.dim)
-        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-            val name = ed.text.toString().trim().ifEmpty { def }
-            d.dismiss()
-            startActivity(
-                Intent(this, ImportActivity::class.java)
-                    .putStringArrayListExtra("gallery_uris", ArrayList(uris.map { it.toString() }))
-                    .putExtra("gallery_title", name)
-            )
-        }
+    /** 收起搜索键盘并把焦点从搜索框移开 */
+    private fun hideKeyboard() {
+        val imm = getSystemService(InputMethodManager::class.java)
+        imm?.hideSoftInputFromWindow(searchInput.windowToken, 0)
+        searchInput.clearFocus()
     }
 
     private fun loadBooks() {
@@ -367,17 +379,21 @@ class MainActivity : ComponentActivity() {
         applyViewState()
     }
 
-    /** 依据当前分类筛选与排序方式重新计算展示列表，并刷新所有界面状态 */
+    /** 依据分类筛选、搜索关键词（空格分词，书名需包含全部关键词）与排序方式重新计算展示列表 */
     private fun applyViewState() {
+        val q = query.trim()
+        val tokens = if (q.isEmpty()) emptyList() else q.split(WHITESPACE)
         books.clear()
         for (b in allBooks) {
             val ids = bookCats[b.id]
-            val ok = when (filter) {
+            val inCategory = when (filter) {
                 FILTER_ALL -> true
                 FILTER_UNCATEGORIZED -> ids.isNullOrEmpty()
                 else -> ids != null && ids.contains(filter)
             }
-            if (ok) books.add(b)
+            if (!inCategory) continue
+            if (tokens.isNotEmpty() && tokens.any { !b.title.contains(it, ignoreCase = true) }) continue
+            books.add(b)
         }
         if (app.sortByName) {
             books.sortWith { a, b -> compareTitles(a.title, b.title) }
@@ -389,13 +405,23 @@ class MainActivity : ComponentActivity() {
         val none = allBooks.isEmpty()
         emptyView.visibility = if (none) View.VISIBLE else View.GONE
         bottomBar.visibility = if (none) View.GONE else View.VISIBLE
+        searchWrap.visibility = if (none) View.GONE else View.VISIBLE
         chipScroll.visibility = if (none) View.GONE else View.VISIBLE
         list.visibility = if (none || books.isEmpty()) View.GONE else View.VISIBLE
-        filterEmpty.visibility = if (!none && books.isEmpty()) View.VISIBLE else View.GONE
-        if (!none && books.isEmpty()) {
-            filterEmpty.text = "这个分类里还没有漫画\n长按书库里的漫画 → 设置分类"
+        val filteredOut = !none && books.isEmpty()
+        filterEmpty.visibility = if (filteredOut) View.VISIBLE else View.GONE
+        if (filteredOut) {
+            filterEmpty.text = if (q.isNotEmpty()) {
+                "没有找到「$q」\n换个关键词试试，或切换分类"
+            } else {
+                "这个分类里还没有漫画\n长按书库里的漫画 → 设置分类"
+            }
         }
-        subtitle.text = if (none) "仅本机 · 无网络 · 无分享" else "共 ${allBooks.size} 册 · 仅本机 · 无网络 · 无分享"
+        subtitle.text = when {
+            none -> "仅本机 · 无网络 · 无分享"
+            q.isNotEmpty() -> "找到 ${books.size} 册 · 共 ${allBooks.size} 册"
+            else -> "共 ${allBooks.size} 册 · 仅本机 · 无网络 · 无分享"
+        }
         sortBtn.text = if (app.sortByName) "名称排序" else "最近阅读"
         sortBtn.setTextColor(if (app.sortByName) C.accent else C.dim)
     }
@@ -527,17 +553,24 @@ class MainActivity : ComponentActivity() {
             topMargin = dp(16)
             bottomMargin = dp(4)
         })
-        fun actionRow(text: String, color: Int, onClick: () -> Unit): TextView = tv(text, 15f, color, true).apply {
+        fun actionRow(icon: Int, text: String, color: Int, onClick: () -> Unit): TextView = tv(text, 15f, color, true).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), 0, dp(6), 0)
+            setCompoundDrawablesWithIntrinsicBounds(icon, 0, 0, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(color)
+            compoundDrawablePadding = dp(10)
             background = rippleRoundBg(0x00000000, 12, null, 1, 0x1FFFFFFF)
             setOnClickListener { onClick() }
         }
-        sheet.addView(actionRow("设置分类", C.text) {
+        sheet.addView(actionRow(R.drawable.ic_copy, "复制书名", C.accent) {
+            d.dismiss()
+            copyTitle(bb.title)
+        }, lp(MP, dp(50)))
+        sheet.addView(actionRow(R.drawable.ic_label, "设置分类", C.text) {
             d.dismiss()
             showAssignDialog(bb)
         }, lp(MP, dp(50)))
-        sheet.addView(actionRow("移出书库", C.danger) {
+        sheet.addView(actionRow(R.drawable.ic_delete, "移出书库", C.danger) {
             d.dismiss()
             confirmRemoveBook(bb)
         }, lp(MP, dp(50)))
@@ -556,11 +589,20 @@ class MainActivity : ComponentActivity() {
         bb.coverDoc?.let { Covers.load(this, cover, Pages.uri(bb.treeUri, it), 200) }
     }
 
+    /** 复制书名到剪贴板；Android 13 起系统自带复制提示，旧系统由应用 Toast 提示 */
+    private fun copyTitle(title: String) {
+        val cm = getSystemService(ClipboardManager::class.java) ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("书名", title))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(this, "已复制书名：$title", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // ---------- 分类管理 ----------
 
     private fun confirmRemoveBook(bb: Book) {
         val local = Pages.isLocal(bb.treeUri)
-        val gallery = bb.docId.startsWith(GalleryBooks.DOC_PREFIX)
+        val gallery = bb.docId.startsWith(GALLERY_DOC_PREFIX)
         confirmDialog(
             this,
             "移除《${bb.title}》？",
@@ -871,46 +913,46 @@ class MainActivity : ComponentActivity() {
             val row = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(c.dp(12), c.dp(12), c.dp(12), c.dp(12))
-                background = c.rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+                setPadding(c.dp(14), c.dp(14), c.dp(14), c.dp(14))
+                background = c.rippleRoundBg(C.surface, 20, null, 1, 0x1AFFFFFF)
                 layoutParams = RecyclerView.LayoutParams(MP, WC).apply {
-                    setMargins(c.dp(16), c.dp(5), c.dp(16), c.dp(5))
+                    setMargins(c.dp(16), c.dp(6), c.dp(16), c.dp(6))
                 }
             }
             val coverBox = FrameLayout(c).apply {
-                background = c.roundBg(C.surfaceHi, 12, C.line, 1)
+                background = c.roundBg(C.surfaceHi, 14, C.line, 1)
             }
             val cover = ImageView(c).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                background = c.roundBg(C.surfaceHi, 11)
+                background = c.roundBg(C.surfaceHi, 13)
                 clipToOutline = true
             }
-            coverBox.addView(cover, FrameLayout.LayoutParams(c.dp(62), c.dp(86), Gravity.CENTER))
-            row.addView(coverBox, LinearLayout.LayoutParams(c.dp(64), c.dp(88)))
+            coverBox.addView(cover, FrameLayout.LayoutParams(c.dp(84), c.dp(116), Gravity.CENTER))
+            row.addView(coverBox, LinearLayout.LayoutParams(c.dp(86), c.dp(120)))
             val mid = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(c.dp(14), 0, c.dp(8), 0)
+                setPadding(c.dp(16), 0, c.dp(10), 0)
             }
             row.addView(mid, LinearLayout.LayoutParams(0, WC, 1f))
-            val title = c.tv("", 16f, C.text, true).apply {
+            val title = c.tv("", 18f, C.text, true).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 setLineSpacing(0f, 1.15f)
             }
             mid.addView(title, LinearLayout.LayoutParams(MP, WC))
-            val meta = c.tv("", 12f, C.dim).apply {
-                setPadding(0, c.dp(6), 0, 0)
+            val meta = c.tv("", 13f, C.dim).apply {
+                setPadding(0, c.dp(7), 0, 0)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }
             mid.addView(meta, LinearLayout.LayoutParams(MP, WC))
             val bar = ThinProgressView(c)
-            mid.addView(bar, LinearLayout.LayoutParams(MP, c.dp(4)).apply { topMargin = c.dp(10) })
-            val chip = c.tv("", 12.5f, C.text, true).apply {
+            mid.addView(bar, LinearLayout.LayoutParams(MP, c.dp(5)).apply { topMargin = c.dp(12) })
+            val chip = c.tv("", 14f, C.text, true).apply {
                 gravity = Gravity.CENTER
-                background = c.rippleRoundBg(C.surfaceHi, 12, C.line, 1)
+                background = c.rippleRoundBg(C.surfaceHi, 14, C.line, 1)
             }
-            row.addView(chip, LinearLayout.LayoutParams(c.dp(66), c.dp(40)))
+            row.addView(chip, LinearLayout.LayoutParams(c.dp(76), c.dp(46)))
             return VH(row, cover, title, meta, bar, chip)
         }
 
@@ -932,7 +974,7 @@ class MainActivity : ComponentActivity() {
             val coverDoc = b.coverDoc
             if (coverDoc != null) {
                 val uri = Pages.uri(b.treeUri, coverDoc)
-                if (holder.cover.tag != uri) Covers.load(holder.row.context, holder.cover, uri, 200)
+                if (holder.cover.tag != uri) Covers.load(holder.row.context, holder.cover, uri, 280)
             } else {
                 holder.cover.tag = null
                 holder.cover.setImageDrawable(null)
@@ -966,7 +1008,7 @@ class MainActivity : ComponentActivity() {
         override fun getItemCount(): Int = books.size
     }
 
-    /** 封面宫格：3 列封面卡片，标题压在封面底部的渐变上，下面是进度条与进度文字 */
+    /** 封面宫格：2 列大封面卡片，标题压在封面底部的渐变上，下面是进度条与进度文字 */
     private inner class GridAdapter : RecyclerView.Adapter<GridAdapter.VH>() {
 
         inner class VH(
@@ -982,14 +1024,14 @@ class MainActivity : ComponentActivity() {
             val c = parent.context
             val card = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(c.dp(5), c.dp(5), c.dp(5), c.dp(8))
-                background = c.rippleRoundBg(C.surface, 16, null, 1, 0x1AFFFFFF)
+                setPadding(c.dp(7), c.dp(7), c.dp(7), c.dp(10))
+                background = c.rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
                 layoutParams = RecyclerView.LayoutParams(MP, WC).apply {
-                    setMargins(c.dp(4), c.dp(3), c.dp(4), c.dp(3))
+                    setMargins(c.dp(5), c.dp(4), c.dp(5), c.dp(4))
                 }
             }
-            val coverBox = RatioFrameLayout(c, null, 1.4f).apply {
-                background = c.roundBg(C.surfaceHi, 11, C.line, 1)
+            val coverBox = RatioFrameLayout(c, null, 1.42f).apply {
+                background = c.roundBg(C.surfaceHi, 13, C.line, 1)
                 clipToOutline = true
             }
             val cover = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
@@ -1000,35 +1042,35 @@ class MainActivity : ComponentActivity() {
                     intArrayOf(0xE60A0B0E.toInt(), 0x000A0B0E)
                 )
             }
-            coverBox.addView(shade, FrameLayout.LayoutParams(MP, c.dp(64)).apply { gravity = Gravity.BOTTOM })
-            val title = c.tv("", 12f, 0xFFF5F6F8.toInt(), true).apply {
+            coverBox.addView(shade, FrameLayout.LayoutParams(MP, c.dp(88)).apply { gravity = Gravity.BOTTOM })
+            val title = c.tv("", 15f, 0xFFF5F6F8.toInt(), true).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                setLineSpacing(0f, 1.12f)
-                setPadding(c.dp(8), 0, c.dp(8), c.dp(7))
+                setLineSpacing(0f, 1.15f)
+                setPadding(c.dp(11), 0, c.dp(11), c.dp(10))
             }
             coverBox.addView(title, FrameLayout.LayoutParams(MP, WC).apply { gravity = Gravity.BOTTOM })
-            val mode = c.tv("↕", 10.5f, 0xFFF5F6F8.toInt(), true).apply {
+            val mode = c.tv("↕", 12f, 0xFFF5F6F8.toInt(), true).apply {
                 gravity = Gravity.CENTER
-                setPadding(c.dp(6), c.dp(3), c.dp(6), c.dp(3))
-                background = c.rippleRoundBg(0x990A0B0E.toInt(), 8, null, 1, 0x40FFFFFF)
+                setPadding(c.dp(9), c.dp(5), c.dp(9), c.dp(5))
+                background = c.rippleRoundBg(0x990A0B0E.toInt(), 11, null, 1, 0x40FFFFFF)
             }
             coverBox.addView(mode, FrameLayout.LayoutParams(WC, WC).apply {
                 gravity = Gravity.TOP or Gravity.END
-                topMargin = c.dp(6)
-                marginEnd = c.dp(6)
+                topMargin = c.dp(9)
+                marginEnd = c.dp(9)
             })
             card.addView(coverBox, LinearLayout.LayoutParams(MP, WC))
 
             val info = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(c.dp(3), c.dp(7), c.dp(3), 0)
+                setPadding(c.dp(4), c.dp(9), c.dp(4), 0)
             }
             val bar = ThinProgressView(c)
-            info.addView(bar, LinearLayout.LayoutParams(0, c.dp(3), 1f))
-            val meta = c.tv("", 10.5f, C.dim).apply {
-                setPadding(c.dp(6), 0, 0, 0)
+            info.addView(bar, LinearLayout.LayoutParams(0, c.dp(4), 1f))
+            val meta = c.tv("", 12.5f, C.dim).apply {
+                setPadding(c.dp(8), 0, 0, 0)
                 maxLines = 1
             }
             info.addView(meta, LinearLayout.LayoutParams(WC, WC))
@@ -1047,7 +1089,7 @@ class MainActivity : ComponentActivity() {
             val coverDoc = b.coverDoc
             if (coverDoc != null) {
                 val uri = Pages.uri(b.treeUri, coverDoc)
-                if (holder.cover.tag != uri) Covers.load(holder.cover.context, holder.cover, uri, 360)
+                if (holder.cover.tag != uri) Covers.load(holder.cover.context, holder.cover, uri, 520, 4_000_000)
             } else {
                 holder.cover.tag = null
                 holder.cover.setImageDrawable(null)
@@ -1075,3 +1117,6 @@ class MainActivity : ComponentActivity() {
         override fun getItemCount(): Int = books.size
     }
 }
+
+/** 搜索关键词分隔：任意空白字符 */
+private val WHITESPACE = Regex("\\s+")

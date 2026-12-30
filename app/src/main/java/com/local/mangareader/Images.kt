@@ -146,12 +146,13 @@ fun decodeThumb(ctx: Context, uri: Uri, reqW: Int, reqH: Int, maxBytes: Int): Bi
 
 /** 书库封面：内存缓存 + 小尺寸采样解码 */
 object Covers {
-    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(20 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
     private val main = Handler(Looper.getMainLooper())
 
-    fun load(ctx: Context, iv: ImageView, uri: Uri, reqW: Int) {
+    /** maxBytes 是解码后的位图内存上限：宫格封面显示更大，可传更大的上限换取清晰度 */
+    fun load(ctx: Context, iv: ImageView, uri: Uri, reqW: Int, maxBytes: Int = 1_500_000) {
         iv.tag = uri
         // 列表与宫格需要的尺寸不同，缓存键带上目标宽度，避免把列表的小图拿去铺宫格
         val key = "$reqW|$uri"
@@ -163,7 +164,7 @@ object Covers {
         iv.setImageDrawable(null)
         val appCtx = ctx.applicationContext
         (appCtx as App).io.launch {
-            val bmp = decodeScaled(appCtx, uri, reqW, 1_500_000)
+            val bmp = decodeScaled(appCtx, uri, reqW, maxBytes)
             main.post {
                 if (iv.tag == uri && bmp != null) {
                     cache.put(key, bmp)

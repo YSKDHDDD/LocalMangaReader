@@ -9,7 +9,7 @@
             android:exported="true"
             android:permission="android.permission.MANAGE_DOCUMENTS"
             android:grantUriPermissions="true" />
-        <!-- 仅 debug 包：允许 adb 直接带 extra 启动导入页，用来自动化测试相册图片导入（release 不导出） -->
+        <!-- 仅 debug 包：允许 adb 直接带 extra 启动导入页，用来自动化测试文件夹/压缩包导入（release 不导出） -->
         <activity
             android:name=".ImportActivity"
             android:exported="true"

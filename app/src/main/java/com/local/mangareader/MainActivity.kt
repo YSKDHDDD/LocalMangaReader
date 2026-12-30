@@ -1,7 +1,9 @@
 package com.local.mangareader
 
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
@@ -25,6 +27,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
@@ -42,12 +45,14 @@ class MainActivity : ComponentActivity() {
     private var categories: List<Category> = emptyList()
     private var bookCats: Map<Long, Set<Long>> = emptyMap()
     private var filter: Long = FILTER_ALL
-    private lateinit var adapter: BookAdapter
+    private lateinit var listAdapter: BookAdapter
+    private lateinit var gridAdapter: GridAdapter
     private lateinit var list: RecyclerView
     private lateinit var emptyView: View
     private lateinit var bottomBar: View
     private lateinit var subtitle: TextView
     private lateinit var sortBtn: TextView
+    private lateinit var viewBtn: TextView
     private lateinit var chipScroll: HorizontalScrollView
     private lateinit var chipBox: LinearLayout
     private lateinit var filterEmpty: TextView
@@ -113,7 +118,14 @@ class MainActivity : ComponentActivity() {
             background = rippleRoundBg(C.surface, 14, C.line, 1)
             setOnClickListener { toggleSort() }
         }
-        top.addView(sortBtn)
+        top.addView(sortBtn, lp(WC, WC).apply { marginStart = dp(8) })
+        viewBtn = tv("封面", 12.5f, C.text, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+            background = rippleRoundBg(C.surface, 14, C.line, 1)
+            setOnClickListener { toggleViewMode() }
+        }
+        top.addView(viewBtn, lp(WC, WC).apply { marginStart = dp(8) })
         val settings = tv("设置", 12.5f, C.text, true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(11), dp(8), dp(11), dp(8))
@@ -146,12 +158,10 @@ class MainActivity : ComponentActivity() {
         val content = FrameLayout(this)
         col.addView(content, lp(MP, 0, 1f))
 
-        adapter = BookAdapter()
+        listAdapter = BookAdapter()
+        gridAdapter = GridAdapter()
         list = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            this.adapter = this@MainActivity.adapter
             clipToPadding = false
-            setPadding(0, dp(4), 0, dp(12))
             itemAnimator = null
             overScrollMode = View.OVER_SCROLL_NEVER
         }
@@ -192,6 +202,37 @@ class MainActivity : ComponentActivity() {
         dockWrap.addView(bar, lp(MP, WC))
         bottomBar = dockWrap
         col.addView(dockWrap, lp(MP, WC))
+
+        applyLayoutMode()
+    }
+
+    /** 按偏好设置书库为封面宫格或列表，并同步切换按钮文案 */
+    private fun applyLayoutMode() {
+        val grid = app.libraryGrid
+        if (grid) {
+            list.layoutManager = GridLayoutManager(this, 3)
+            list.adapter = gridAdapter
+            list.setPadding(dp(10), dp(2), dp(10), dp(14))
+        } else {
+            list.layoutManager = LinearLayoutManager(this)
+            list.adapter = listAdapter
+            list.setPadding(0, dp(4), 0, dp(12))
+        }
+        if (::viewBtn.isInitialized) viewBtn.text = if (grid) "封面" else "列表"
+    }
+
+    /** 封面宫格 / 列表 切换，尽量停在原来看到的位置 */
+    private fun toggleViewMode() {
+        val first = (list.layoutManager as? LinearLayoutManager)?.findFirstVisibleItemPosition() ?: 0
+        app.libraryGrid = !app.libraryGrid
+        applyLayoutMode()
+        if (books.isNotEmpty()) {
+            list.scrollToPosition(first.coerceIn(0, books.size - 1))
+        }
+    }
+
+    private fun openReader(bb: Book) {
+        startActivity(Intent(this@MainActivity, ReaderActivity::class.java).putExtra("book", bb.id))
     }
 
     override fun onResume() {
@@ -341,7 +382,8 @@ class MainActivity : ComponentActivity() {
         if (app.sortByName) {
             books.sortWith { a, b -> compareTitles(a.title, b.title) }
         }
-        adapter.notifyDataSetChanged()
+        listAdapter.notifyDataSetChanged()
+        gridAdapter.notifyDataSetChanged()
         rebuildChips()
 
         val none = allBooks.isEmpty()
@@ -386,17 +428,135 @@ class MainActivity : ComponentActivity() {
         addChip("＋ 分类", false, highlight = true) { showCategoryManager() }
     }
 
-    // ---------- 分类管理 ----------
+    // ---------- 书籍操作面板（底部弹层） ----------
 
-    private fun showBookMenu(bb: Book) {
-        val d = AlertDialog.Builder(this, R.style.AppDialog)
-            .setTitle(bb.title)
-            .setItems(arrayOf("设置分类", "移出书库")) { _, which ->
-                if (which == 0) showAssignDialog(bb) else confirmRemoveBook(bb)
-            }
-            .create()
-        d.show()
+    private fun progressPerMille(b: Book): Int {
+        val frac = if (b.pageCount > 0) {
+            (b.progressPage + if (b.mode == MODE_VERTICAL) b.progressOffset else 0f) / b.pageCount
+        } else 0f
+        return (frac * 1000).toInt().coerceIn(0, 1000)
     }
+
+    private fun setBookMode(bb: Book, m: Int) {
+        val nb = bb.copy(mode = m, modeManual = true)
+        val ai = allBooks.indexOfFirst { it.id == bb.id }
+        if (ai >= 0) allBooks[ai] = nb
+        val bi = books.indexOfFirst { it.id == bb.id }
+        if (bi >= 0) books[bi] = nb
+        listAdapter.notifyDataSetChanged()
+        gridAdapter.notifyDataSetChanged()
+        app.io.launch { app.db.setMode(bb.id, m) }
+    }
+
+    /** 长按书籍：底部弹层里看封面、改阅读方向、设置分类或移出书库 */
+    private fun showBookSheet(bb: Book) {
+        val d = Dialog(this, R.style.AppBottomSheet)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(0xFF1B1E25.toInt())
+                cornerRadii = floatArrayOf(dpF(24), dpF(24), dpF(24), dpF(24), 0f, 0f, 0f, 0f)
+            }
+            setPadding(dp(20), dp(10), dp(20), dp(8))
+        }
+        sheet.addView(View(this).apply { background = roundBg(0xFF3A3F4A.toInt(), 2) }, lp(dp(38), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val coverBox = FrameLayout(this).apply { background = roundBg(C.surfaceHi, 10, C.line, 1) }
+        val cover = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = roundBg(C.surfaceHi, 9)
+            clipToOutline = true
+        }
+        coverBox.addView(cover, FrameLayout.LayoutParams(dp(44), dp(62), Gravity.CENTER))
+        head.addView(coverBox, lp(dp(46), dp(64)))
+        val headTexts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+        headTexts.addView(tv(bb.title, 16f, C.text, true).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(0f, 1.15f)
+        })
+        val perMille = progressPerMille(bb)
+        headTexts.addView(
+            tv("共 ${bb.pageCount} 页 · " + if (bb.progressPage > 0) "已读 ${perMille / 10}%" else "未开始", 12f, C.dim).apply {
+                setPadding(0, dp(6), 0, 0)
+            }
+        )
+        head.addView(headTexts, lp(0, WC, 1f))
+        sheet.addView(head, lp(MP, WC).apply { topMargin = dp(14) })
+
+        // 阅读方向：直接在这里切换，不用先回列表
+        sheet.addView(tv("阅读方向", 12f, C.dim).apply { setPadding(dp(2), 0, 0, 0) }, lp(WC, WC).apply { topMargin = dp(18) })
+        val segBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundBg(C.surfaceHi, 12)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        fun segBtn(text: String): TextView = tv(text, 13.5f, C.dim, true).apply { gravity = Gravity.CENTER }
+        val segV = segBtn("↕ 纵向")
+        val segH = segBtn("↔ 横向")
+        segBox.addView(segV, lp(0, dp(40), 1f))
+        segBox.addView(segH, lp(0, dp(40), 1f))
+        fun paintSeg() {
+            val cur = allBooks.firstOrNull { it.id == bb.id } ?: bb
+            segV.background = if (cur.mode == MODE_VERTICAL) roundBg(C.accent, 9) else null
+            segV.setTextColor(if (cur.mode == MODE_VERTICAL) C.onAccent else C.dim)
+            segH.background = if (cur.mode == MODE_HORIZONTAL) roundBg(C.accent, 9) else null
+            segH.setTextColor(if (cur.mode == MODE_HORIZONTAL) C.onAccent else C.dim)
+        }
+        fun pickMode(m: Int) {
+            val cur = allBooks.firstOrNull { it.id == bb.id } ?: return
+            if (cur.mode != m) setBookMode(cur, m)
+            paintSeg()
+        }
+        segV.setOnClickListener { pickMode(MODE_VERTICAL) }
+        segH.setOnClickListener { pickMode(MODE_HORIZONTAL) }
+        paintSeg()
+        sheet.addView(segBox, lp(MP, WC).apply { topMargin = dp(8) })
+
+        sheet.addView(View(this).apply { setBackgroundColor(0xFF2A2E36.toInt()) }, lp(MP, dp(1)).apply {
+            topMargin = dp(16)
+            bottomMargin = dp(4)
+        })
+        fun actionRow(text: String, color: Int, onClick: () -> Unit): TextView = tv(text, 15f, color, true).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), 0, dp(6), 0)
+            background = rippleRoundBg(0x00000000, 12, null, 1, 0x1FFFFFFF)
+            setOnClickListener { onClick() }
+        }
+        sheet.addView(actionRow("设置分类", C.text) {
+            d.dismiss()
+            showAssignDialog(bb)
+        }, lp(MP, dp(50)))
+        sheet.addView(actionRow("移出书库", C.danger) {
+            d.dismiss()
+            confirmRemoveBook(bb)
+        }, lp(MP, dp(50)))
+
+        ViewCompat.setOnApplyWindowInsetsListener(sheet) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(dp(20), dp(10), dp(20), dp(8) + bars.bottom)
+            insets
+        }
+        d.setContentView(sheet)
+        d.show()
+        d.window?.apply {
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+        }
+        bb.coverDoc?.let { Covers.load(this, cover, Pages.uri(bb.treeUri, it), 200) }
+    }
+
+    // ---------- 分类管理 ----------
 
     private fun confirmRemoveBook(bb: Book) {
         val local = Pages.isLocal(bb.treeUri)
@@ -773,17 +933,20 @@ class MainActivity : ComponentActivity() {
             if (coverDoc != null) {
                 val uri = Pages.uri(b.treeUri, coverDoc)
                 if (holder.cover.tag != uri) Covers.load(holder.row.context, holder.cover, uri, 200)
+            } else {
+                holder.cover.tag = null
+                holder.cover.setImageDrawable(null)
             }
 
             holder.row.setOnClickListener {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
-                startActivity(Intent(this@MainActivity, ReaderActivity::class.java).putExtra("book", books[pos].id))
+                openReader(books[pos])
             }
             holder.row.setOnLongClickListener {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener true
-                showBookMenu(books[pos])
+                showBookSheet(books[pos])
                 true
             }
             holder.chip.setOnClickListener {
@@ -797,6 +960,115 @@ class MainActivity : ComponentActivity() {
                 if (ai >= 0) allBooks[ai] = nb
                 notifyItemChanged(pos)
                 app.io.launch { app.db.setMode(bb.id, m) }
+            }
+        }
+
+        override fun getItemCount(): Int = books.size
+    }
+
+    /** 封面宫格：3 列封面卡片，标题压在封面底部的渐变上，下面是进度条与进度文字 */
+    private inner class GridAdapter : RecyclerView.Adapter<GridAdapter.VH>() {
+
+        inner class VH(
+            val card: LinearLayout,
+            val cover: ImageView,
+            val title: TextView,
+            val bar: ThinProgressView,
+            val meta: TextView,
+            val mode: TextView
+        ) : RecyclerView.ViewHolder(card)
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val c = parent.context
+            val card = LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(c.dp(5), c.dp(5), c.dp(5), c.dp(8))
+                background = c.rippleRoundBg(C.surface, 16, null, 1, 0x1AFFFFFF)
+                layoutParams = RecyclerView.LayoutParams(MP, WC).apply {
+                    setMargins(c.dp(4), c.dp(3), c.dp(4), c.dp(3))
+                }
+            }
+            val coverBox = RatioFrameLayout(c, null, 1.4f).apply {
+                background = c.roundBg(C.surfaceHi, 11, C.line, 1)
+                clipToOutline = true
+            }
+            val cover = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            coverBox.addView(cover, FrameLayout.LayoutParams(MP, MP))
+            val shade = View(c).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf(0xE60A0B0E.toInt(), 0x000A0B0E)
+                )
+            }
+            coverBox.addView(shade, FrameLayout.LayoutParams(MP, c.dp(64)).apply { gravity = Gravity.BOTTOM })
+            val title = c.tv("", 12f, 0xFFF5F6F8.toInt(), true).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setLineSpacing(0f, 1.12f)
+                setPadding(c.dp(8), 0, c.dp(8), c.dp(7))
+            }
+            coverBox.addView(title, FrameLayout.LayoutParams(MP, WC).apply { gravity = Gravity.BOTTOM })
+            val mode = c.tv("↕", 10.5f, 0xFFF5F6F8.toInt(), true).apply {
+                gravity = Gravity.CENTER
+                setPadding(c.dp(6), c.dp(3), c.dp(6), c.dp(3))
+                background = c.rippleRoundBg(0x990A0B0E.toInt(), 8, null, 1, 0x40FFFFFF)
+            }
+            coverBox.addView(mode, FrameLayout.LayoutParams(WC, WC).apply {
+                gravity = Gravity.TOP or Gravity.END
+                topMargin = c.dp(6)
+                marginEnd = c.dp(6)
+            })
+            card.addView(coverBox, LinearLayout.LayoutParams(MP, WC))
+
+            val info = LinearLayout(c).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(c.dp(3), c.dp(7), c.dp(3), 0)
+            }
+            val bar = ThinProgressView(c)
+            info.addView(bar, LinearLayout.LayoutParams(0, c.dp(3), 1f))
+            val meta = c.tv("", 10.5f, C.dim).apply {
+                setPadding(c.dp(6), 0, 0, 0)
+                maxLines = 1
+            }
+            info.addView(meta, LinearLayout.LayoutParams(WC, WC))
+            card.addView(info, LinearLayout.LayoutParams(MP, WC))
+            return VH(card, cover, title, bar, meta, mode)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val b = books[position]
+            holder.title.text = b.title
+            val perMille = progressPerMille(b)
+            holder.bar.fraction = perMille / 1000f
+            holder.meta.text = if (b.progressPage > 0) "已读 ${perMille / 10}%" else "${b.pageCount} 页"
+            holder.mode.text = if (b.mode == MODE_VERTICAL) "↕" else "↔"
+
+            val coverDoc = b.coverDoc
+            if (coverDoc != null) {
+                val uri = Pages.uri(b.treeUri, coverDoc)
+                if (holder.cover.tag != uri) Covers.load(holder.cover.context, holder.cover, uri, 360)
+            } else {
+                holder.cover.tag = null
+                holder.cover.setImageDrawable(null)
+            }
+
+            holder.card.setOnClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                openReader(books[pos])
+            }
+            holder.card.setOnLongClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener true
+                showBookSheet(books[pos])
+                true
+            }
+            holder.mode.setOnClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                val bb = books[pos]
+                setBookMode(bb, if (bb.mode == MODE_VERTICAL) MODE_HORIZONTAL else MODE_VERTICAL)
             }
         }
 

@@ -44,6 +44,13 @@ class App : Application() {
         set(value) {
             sp.edit().putBoolean("sort_by_name", value).apply()
         }
+
+    /** 书库默认封面宫格；false 为列表 */
+    var libraryGrid: Boolean
+        get() = sp.getBoolean("library_grid", true)
+        set(value) {
+            sp.edit().putBoolean("library_grid", value).apply()
+        }
 }
 
 val Context.app: App

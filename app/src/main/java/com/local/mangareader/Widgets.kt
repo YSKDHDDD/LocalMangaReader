@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
+import android.widget.FrameLayout
 
 /** 应用标记：琥珀色圆角方块 + 摊开的书页，用在书库标题旁和空状态 */
 class AppLogoView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
@@ -103,6 +104,24 @@ class ThinProgressView @JvmOverloads constructor(ctx: Context, attrs: AttributeS
         if (fraction > 0f) {
             r.set(0f, 0f, maxOf(w * fraction, h), h)
             canvas.drawRoundRect(r, rad, rad, fillPaint)
+        }
+    }
+}
+
+/** 固定宽高比的容器：按已定宽度推算高度，用于宫格封面 */
+class RatioFrameLayout @JvmOverloads constructor(
+    ctx: Context,
+    attrs: AttributeSet? = null,
+    private val ratio: Float = 1.4f
+) : FrameLayout(ctx, attrs) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val wMode = MeasureSpec.getMode(widthMeasureSpec)
+        val wSize = MeasureSpec.getSize(widthMeasureSpec)
+        if (wMode == MeasureSpec.EXACTLY && wSize > 0) {
+            val h = (wSize * ratio).toInt()
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+        } else {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
     }
 }

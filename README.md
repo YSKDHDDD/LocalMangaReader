@@ -18,9 +18,9 @@
 - 包名：`com.local.mangareader`
 - 最低系统：Android 8.0（API 26），目标 API 35
 - 技术栈：Kotlin + 原生 View（无 Compose、无第三方 SDK、无统计/广告/网络库）
-- 体积：release 安装包约 **294 KB**
-- 当前版本：**v1.9**（`versionCode 11 / versionName 1.9`）
-- 安装包位置：`dist/本地漫画-v1.9-release.apk`（最新）；`dist/本地漫画-v1.8-release.apk`、`dist/本地漫画-v1.7-release.apk`（历史版本，保留）
+- 体积：release 安装包约 **300 KB**
+- 当前版本：**v2.0**（`versionCode 12 / versionName 2.0`）
+- 安装包位置：`dist/本地漫画-v2.0-release.apk`（最新）；`dist/本地漫画-v1.9-release.apk`、`dist/本地漫画-v1.8-release.apk`、`dist/本地漫画-v1.7-release.apk`（历史版本，保留）
 - 📥 直接下载：[GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases)（APK 文件按版本命名：`LocalMangaReader-vX.Y.apk`）
 
 ---
@@ -62,7 +62,10 @@
 ## 二、功能总览
 
 ### 书库
-- 卡片式书库，显示封面、标题、页数、阅读进度、所属分类。
+- **封面宫格 / 列表** 两种视图，顶栏一键切换并记住选择（默认**封面宫格**，参考主流漫画阅读器的封面优先布局）：
+  - 宫格：3 列封面卡片，标题压在封面底部渐变上，下方是进度条与阅读百分比；右上角小角标（`↕` / `↔`）可直接点按切换该册的阅读方向。
+  - 列表：封面、标题、页数、阅读进度、所属分类与方向按钮一行展示。
+- **长按书籍**弹出底部操作面板：封面与标题、总页数/已读百分比、直接切换「纵向 / 横向」，以及「设置分类」「移出书库」。
 - **按名称排序 / 最近阅读** 一键切换（默认按名称）：中文按拼音排序，数字按数值排序（`第2话` 排在 `第10话` 前面）。
 - **自定义分类**：顶部筛选条「全部 N / 未分类 N / 各分类 N / ＋ 分类」；分类管理弹窗可新建、重命名、删除分类，删除分类不会删漫画；长按漫画可「设置分类」（多选，可现场新建）或「移出书库」（带确认框）。
 - 压缩包内 GBK / UTF-8 文件名都能正确识别；自动跳过 `__MACOSX`、隐藏文件等无关内容。
@@ -104,7 +107,7 @@
 
 ## 三、使用说明
 
-1. **安装**：到 [GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases) 下载对应版本的 APK（或使用仓库内的 `dist/` 目录，`本地漫画-v1.9-release.apk` 为最新版，`本地漫画-v1.8-release.apk`、`本地漫画-v1.7-release.apk` 作为历史版本保留），传到手机安装。与旧版本签名一致，可直接覆盖安装，书库、阅读进度、分类都会保留。
+1. **安装**：到 [GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases) 下载对应版本的 APK（或使用仓库内的 `dist/` 目录，`本地漫画-v2.0-release.apk` 为最新版，`本地漫画-v1.9-release.apk`、`本地漫画-v1.8-release.apk`、`本地漫画-v1.7-release.apk` 作为历史版本保留），传到手机安装。与旧版本签名一致，可直接覆盖安装，书库、阅读进度、分类都会保留。
 2. **导入漫画**
    - 书库底部点「导入文件夹」→ 选择漫画所在的根目录 → 在导入页勾选要导入的册、按需调整纵向/横向 → 点导入。
    - 或点「导入压缩包」→ 在系统文件选择器里多选 zip/cbz → 同上。
@@ -118,7 +121,7 @@
    - 顶栏：标题、页码（可点跳页）、放大、管理、退出
    - 底部：进度滑条、速度/间隔滑条、返回书库、跳页、自动滚动/自动翻页、切换纵横向、翻阅方向（仅横向）
    - 点遮罩空白处或再次双击收起工具条。
-5. **书库管理**：顶栏「名称排序 / 最近阅读」切换排序；长按漫画设置分类或移出书库；「＋ 分类」管理分类。
+5. **书库管理**：顶栏「名称排序 / 最近阅读」切换排序；「封面 / 列表」切换视图；长按漫画弹出底部面板，可切换阅读方向、设置分类或移出书库；「＋ 分类」管理分类。
 
 ---
 
@@ -149,7 +152,7 @@
 │     │  ├─ AndroidManifest.xml        4 个 Activity，不声明任何权限
 │     │  ├─ java/com/local/mangareader/
 │     │  │  ├─ App.kt                  Application：数据库、偏好设置（隐私模式、滚动速度、翻页间隔、排序方式）
-│     │  │  ├─ MainActivity.kt         书库：排序、分类筛选、长按菜单、设置、文件夹/压缩包/相册选图入口与命名弹窗
+│     │  │  ├─ MainActivity.kt         书库：封面宫格/列表视图、排序、分类筛选、长按底部面板、设置、导入入口与命名弹窗
 │     │  │  ├─ ImportActivity.kt       导入页：扫描结果列表、方向选择、压缩包解压 / 相册图片复制与进度
 │     │  │  ├─ ReaderActivity.kt       阅读器：纵/横模式、跳页、自动滚动/翻页、放大层、工具条、返回键逻辑
 │     │  │  ├─ PagesActivity.kt        页面管理：缩略图网格、多选移除/恢复
@@ -162,7 +165,7 @@
 │     │  │  ├─ Images.kt               尺寸读取、采样解码、内存兜底、缩略图解码、封面缓存
 │     │  │  ├─ Db.kt                   SQLite（v3）：books / pages / categories / book_categories
 │     │  │  ├─ Ui.kt                   颜色、dp、圆角/水波纹背景、弹窗标题与常用控件辅助（排序规则、页面提示绘制）
-│     │  │  └─ Widgets.kt              自绘小控件：应用书标 Logo、细圆角进度条、胶囊开关
+│     │  │  └─ Widgets.kt              自绘小控件：应用书标 Logo、细圆角进度条、胶囊开关、固定宽高比封面容器
 │     │  └─ res/                       图标、主题、字符串（应用名「本地漫画」）
 │     └─ debug/                        仅调试构建：测试用 DocumentsProvider、临时导出的导入页测试钩子（release 不包含）
 ├─ dist/                               发布用 APK
@@ -231,6 +234,7 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 | v1.7 | 黑图问题优化：离窗重解、解码降级重试、渐进式 JPEG 整张兜底、位图回收补全、无法显示/加载中占位提示与点按重试 |
 | v1.8 | 新增相册图片导入：零权限系统照片选择器多选（旧系统自动回退文件选择器）、命名弹窗、按选择顺序原样复制到私有目录、自动识别纵横向、重复导入复用与刷新 |
 | v1.9 | 界面优化：书标 Logo 与空状态重做、圆角封面/细圆角进度条/悬浮导入栏、统一圆角弹窗与隐私开关、阅读器按钮等宽自适应（修复横向 5 按钮溢出换行）、页码胶囊、导入页整卡可勾选 |
+| v2.0 | 参考主流漫画阅读器改进书库：默认**封面宫格**（3 列，标题压渐变、进度条与百分比、角标一键切换纵横向），可在顶栏切换为列表并记住选择；长按书籍改为**底部操作面板**（封面/信息、直接切换阅读方向、设置分类、移出书库） |
 
 ### 历史版本（保留可下载）
 
@@ -238,7 +242,8 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 
 | 版本 | 仓库内安装包 | GitHub Release 下载 | 版本说明 |
 | --- | --- | --- | --- |
-| v1.9（最新） | `dist/本地漫画-v1.9-release.apk`<br>SHA-256 `a3cf8396…66c5a44e` | 仓库内文件（GitHub Release 待发布） | 界面优化：书标 Logo、空状态重做、圆角封面与进度条、悬浮导入栏、统一圆角弹窗与隐私开关、阅读器按钮等宽自适应与页码胶囊、导入页整卡可勾选 |
+| v2.0（最新） | `dist/本地漫画-v2.0-release.apk`<br>SHA-256 `f67f39f9…b856967`（306,803 字节） | 仓库内文件（GitHub Release 待发布） | 封面宫格书库与列表切换、宫格进度角标、长按底部操作面板 |
+| v1.9 | `dist/本地漫画-v1.9-release.apk`<br>SHA-256 `a3cf8396…66c5a44e` | 仓库内文件（GitHub Release 待发布） | 界面优化：书标 Logo、空状态重做、圆角封面与进度条、悬浮导入栏、统一圆角弹窗与隐私开关、阅读器按钮等宽自适应与页码胶囊、导入页整卡可勾选 |
 | v1.8 | `dist/本地漫画-v1.8-release.apk`<br>SHA-256 `c7d4bedf…3d25ab2e` | [LocalMangaReader-v1.8.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v1.8/LocalMangaReader-v1.8.apk) | [v1.8 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v1.8)：相册图片导入（零权限）、命名弹窗、按选择顺序原样复制、自动识别纵横向 |
 | **v1.7**（保留） | `dist/本地漫画-v1.7-release.apk`<br>SHA-256 `c18990d9…e89740e6` | [LocalMangaReader-v1.7.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v1.7/LocalMangaReader-v1.7.apk) | [v1.7 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v1.7)：**黑图问题优化**——横向页面滑回自动重新解码；解码失败自动降采样 / 换省内存格式重试；渐进式 JPEG 等特殊格式自动降级整张显示；补全取消解码时的位图回收；无法显示提示「第 N 页图片无法显示 · 点按重试」、加载超过 0.25 秒显示「加载中…」；压缩包解压到应用私有目录，不写入相册 |
 

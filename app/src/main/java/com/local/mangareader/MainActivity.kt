@@ -6,11 +6,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -37,8 +43,12 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -59,18 +69,25 @@ class MainActivity : ComponentActivity() {
     private var query: String = ""
     /** 书名 → 拼音首字母串，避免每次输入都重新换算 */
     private val pinyinCache = HashMap<String, String>()
+    /** 每本书的书签页码（book_id → 页码列表），「最近」页书签汇总用 */
+    private var bookMarks: Map<Long, List<Int>> = emptyMap()
     private lateinit var listAdapter: BookAdapter
     private lateinit var gridAdapter: GridAdapter
     private lateinit var list: RecyclerView
+    private lateinit var topBar: View
     private lateinit var continueWrap: View
     private lateinit var continueBox: LinearLayout
+    private lateinit var seriesWrap: View
+    private lateinit var seriesBox: LinearLayout
     private lateinit var emptyView: View
     private lateinit var btnSearch: ImageView
     private lateinit var btnSort: ImageView
+    private lateinit var btnMulti: ImageView
     private lateinit var fab: ImageView
     private lateinit var searchWrap: View
     private lateinit var searchInput: EditText
     private lateinit var searchClear: ImageView
+    private lateinit var historyBox: LinearLayout
     private lateinit var filterBox: LinearLayout
     private lateinit var statusRow: LinearLayout
     private lateinit var chipScroll: HorizontalScrollView
@@ -87,9 +104,37 @@ class MainActivity : ComponentActivity() {
     private lateinit var privacySwitch: PillSwitch
     private lateinit var navIcons: List<ImageView>
     private lateinit var navLabels: List<TextView>
+    private lateinit var selBar: View
+    private lateinit var selTitle: TextView
+    private lateinit var selActions: View
+    private lateinit var undoBar: View
+    private lateinit var undoText: TextView
+    private lateinit var undoSub: TextView
+    /** 批量选择模式（书架多选）；selected 为选中的书 id */
+    private var selecting = false
+    private val selected = LinkedHashSet<Long>()
+    /** 刚移出的书（可撤销）：记录原记录与移入回收站的目录 */
+    private var undoList: List<RemovedBook> = emptyList()
+    private var undoJob: Job? = null
+    /** 当前的系列分组（只在书架「全部」且没有搜索/状态筛选时非空） */
+    private var seriesShown: List<Series> = emptyList()
+    private var pendingExport: String? = null
     /** 当前分区：书架 / 最近 / 我的 */
     private var tab: Int = TAB_SHELF
     private var catDialog: AlertDialog? = null
+
+    /** 移出书库时保存的一份快照，点「撤销」时用它恢复数据库记录与私有副本目录 */
+    private class RemovedBook(
+        val book: Book,
+        val pages: List<PageEntry>,
+        val cats: Set<Long>,
+        val marks: List<Int>,
+        val dir: File?,
+        val trash: File?
+    )
+
+    /** 系列分组：标题前缀相同、以编号分册的漫画 */
+    private class Series(val key: String, val name: String, val books: List<Book>)
 
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -114,6 +159,30 @@ class MainActivity : ComponentActivity() {
                     .putStringArrayListExtra("uris", ArrayList(uris.map { it.toString() }))
             )
         }
+    }
+
+    /** 备份导出：系统文件选择器里选择保存位置，把已生成的 JSON 文本写入 */
+    private val pickExport = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val text = pendingExport
+        pendingExport = null
+        if (uri == null || text == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } != null
+                }.getOrDefault(false)
+            }
+            Toast.makeText(
+                this@MainActivity,
+                if (ok) "已导出阅读记录（只含文字，不含图片）" else "导出失败，请换个位置再试",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    /** 备份导入：选择之前导出的 JSON 文件，恢复进度、分类、书签、置顶与偏好设置 */
+    private val pickImport = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importData(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -155,6 +224,9 @@ class MainActivity : ComponentActivity() {
             clipToOutline = true
             setOnClickListener { onClick() }
         }
+        topBar = top
+        btnMulti = topIcon(R.drawable.ic_checklist, "批量选择") { enterSelection() }
+        top.addView(btnMulti, lp(dp(36), dp(36)).apply { marginStart = dp(8) })
         btnSearch = topIcon(R.drawable.ic_search, "搜索") { setSearchOpen(searchWrap.visibility != View.VISIBLE) }
         top.addView(btnSearch, lp(dp(36), dp(36)).apply { marginStart = dp(8) })
         btnSort = topIcon(R.drawable.ic_sort, "排序与显示") { showSortViewSheet() }
@@ -195,11 +267,13 @@ class MainActivity : ComponentActivity() {
                     if (::searchClear.isInitialized) {
                         searchClear.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
                     }
+                    rebuildHistory()
                     applyViewState()
                 }
             }
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                    addSearchHistory(searchInput.text.toString())
                     hideKeyboard()
                     true
                 } else {
@@ -220,6 +294,12 @@ class MainActivity : ComponentActivity() {
         }
         searchPill.addView(searchClear, lp(dp(34), dp(34)))
         searchRow.addView(searchPill, lp(MP, WC))
+        // 最近搜索：搜索框展开且未输入时显示在输入框下方
+        historyBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        searchRow.addView(historyBox, lp(MP, WC))
         searchWrap = searchRow
         col.addView(searchRow, lp(MP, WC))
 
@@ -308,6 +388,14 @@ class MainActivity : ComponentActivity() {
         continueWrap = contCol
         contentCol.addView(contCol, lp(MP, WC))
 
+        // 系列卡：标题前缀相同、按编号分册的漫画合并成一张宽卡，点「展开」选择分册
+        seriesBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        seriesWrap = seriesBox
+        contentCol.addView(seriesBox, lp(MP, WC))
+
         listAdapter = BookAdapter()
         gridAdapter = GridAdapter()
         list = RecyclerView(this).apply {
@@ -347,6 +435,75 @@ class MainActivity : ComponentActivity() {
         }
         shelf.addView(fab, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM or Gravity.END).apply {
             setMargins(0, 0, dp(16), dp(16))
+        })
+
+        // 批量选择模式：顶栏换成「已选 N 册 + 取消」，底部浮出「置顶 / 设置分类 / 移出」操作栏
+        val sbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(C.bg)
+            setPadding(dp(20), dp(8), dp(14), dp(8))
+            visibility = View.GONE
+        }
+        selTitle = tv("已选 0 册", 17f, C.text, true)
+        sbar.addView(selTitle, lp(0, WC, 1f))
+        sbar.addView(tv("取消", 13f, C.text, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = rippleRoundBg(C.surface, 14, C.line, 1)
+            setOnClickListener { exitSelection() }
+        })
+        selBar = sbar
+        shelf.addView(sbar, FrameLayout.LayoutParams(MP, WC, Gravity.TOP))
+
+        val sact = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundBg(C.surface, 20, C.line, 1)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            elevation = dpF(4)
+            visibility = View.GONE
+        }
+        fun selBtn(text: String, color: Int, onClick: () -> Unit): TextView = tv(text, 13.5f, color, true).apply {
+            gravity = Gravity.CENTER
+            background = rippleRoundBg(C.surfaceHi, 14, null, 1, 0x1FFFFFFF)
+            setOnClickListener { onClick() }
+        }
+        sact.addView(selBtn("置顶", C.text) { pinSelected() }, lp(0, dp(44), 1f))
+        sact.addView(selBtn("设置分类", C.text) { assignSelected() }, lp(0, dp(44), 1f).apply { marginStart = dp(6) })
+        sact.addView(selBtn("移出", C.danger) { removeSelected() }, lp(0, dp(44), 1f).apply { marginStart = dp(6) })
+        selActions = sact
+        shelf.addView(sact, FrameLayout.LayoutParams(MP, WC, Gravity.BOTTOM).apply {
+            setMargins(dp(12), 0, dp(12), dp(10))
+        })
+
+        // 移出后的撤销提示条（书架底部，几秒后自动收起）
+        val ubar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundBg(0xFF1F232B.toInt(), 18, C.accent, 1)
+            setPadding(dp(14), dp(10), dp(10), dp(10))
+            elevation = dpF(6)
+            visibility = View.GONE
+        }
+        val utexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        undoText = tv("", 13.5f, C.text, true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        undoSub = tv("", 11.5f, C.dim).apply { setPadding(0, dp(4), 0, 0) }
+        utexts.addView(undoText, lp(MP, WC))
+        utexts.addView(undoSub, lp(MP, WC))
+        ubar.addView(utexts, lp(0, WC, 1f).apply { marginEnd = dp(8) })
+        ubar.addView(tv("撤销", 13.5f, C.onAccent, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            background = rippleRoundBg(C.accent, 14, null, 1, 0x33000000)
+            setOnClickListener { undoRemove() }
+        })
+        undoBar = ubar
+        shelf.addView(ubar, FrameLayout.LayoutParams(MP, WC, Gravity.BOTTOM).apply {
+            setMargins(dp(12), 0, dp(12), dp(10))
         })
 
         // ---------- 最近 ----------
@@ -477,6 +634,11 @@ class MainActivity : ComponentActivity() {
             lp(MP, dp(1)).apply { setMargins(dp(10), 0, dp(10), 0) }
         )
         toolsCard.addView(toolRow(R.drawable.ic_folder, "导入漫画") { showImportSheet() }, lp(MP, WC))
+        toolsCard.addView(
+            View(this).apply { setBackgroundColor(C.line) },
+            lp(MP, dp(1)).apply { setMargins(dp(10), 0, dp(10), 0) }
+        )
+        toolsCard.addView(toolRow(R.drawable.ic_migrate, "备份与迁移（仅文字）") { showMigrateSheet() }, lp(MP, WC))
         addCard(toolsCard)
 
         val aboutCard = card()
@@ -489,6 +651,20 @@ class MainActivity : ComponentActivity() {
                 setPadding(0, dp(4), 0, 0)
             }
         )
+        // 版本更新说明（内置随 APK 打包，不联网）
+        val noteRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, 0)
+            background = rippleRoundBg(0x00000000, 10, null, 1, 0x1FFFFFFF)
+            setOnClickListener { showUpdateNotes(ver) }
+        }
+        noteRow.addView(tv("查看更新说明", 13f, C.accent, true), lp(0, WC, 1f))
+        noteRow.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_chevron_right)
+            imageTintList = ColorStateList.valueOf(C.accent)
+        }, lp(dp(18), dp(18)))
+        aboutCard.addView(noteRow, lp(MP, WC))
         addCard(aboutCard)
 
         // ---------- 底部导航 ----------
@@ -529,6 +705,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    selecting -> exitSelection()
                     tab == TAB_SHELF && searchWrap.visibility == View.VISIBLE -> setSearchOpen(false)
                     tab != TAB_SHELF -> switchTab(TAB_SHELF)
                     else -> finish()
@@ -538,6 +715,15 @@ class MainActivity : ComponentActivity() {
 
         applyLayoutMode()
         paintNav()
+        // 启动时清理回收站里超过 7 天的移出副本
+        app.io.launch {
+            runCatching {
+                val cutoff = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+                File(filesDir, "trash").listFiles()?.forEach { f ->
+                    if (f.lastModified() < cutoff) f.deleteRecursively()
+                }
+            }
+        }
     }
 
     /** 按偏好设置书库为封面宫格或列表 */
@@ -558,6 +744,7 @@ class MainActivity : ComponentActivity() {
 
     private fun switchTab(t: Int) {
         if (tab == t) return
+        if (selecting) exitSelection()
         hideKeyboard()
         tab = t
         shelfView.visibility = if (t == TAB_SHELF) View.VISIBLE else View.GONE
@@ -584,6 +771,7 @@ class MainActivity : ComponentActivity() {
         if (open) {
             searchWrap.visibility = View.VISIBLE
             searchInput.requestFocus()
+            rebuildHistory()
             searchInput.post {
                 getSystemService(InputMethodManager::class.java)?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
             }
@@ -594,6 +782,7 @@ class MainActivity : ComponentActivity() {
                 query = ""
                 applyViewState()
             }
+            rebuildHistory()
         }
     }
 
@@ -606,8 +795,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openReader(bb: Book) {
-        startActivity(Intent(this@MainActivity, ReaderActivity::class.java).putExtra("book", bb.id))
+    private fun openReader(bb: Book, page: Int = -1) {
+        val i = Intent(this@MainActivity, ReaderActivity::class.java).putExtra("book", bb.id)
+        if (page >= 0) i.putExtra("page", page)
+        startActivity(i)
+        // 从搜索结果打开的书，把关键词记入最近搜索
+        if (query.trim().isNotEmpty()) addSearchHistory(query)
     }
 
     override fun onResume() {
@@ -671,15 +864,17 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { reload() }
     }
 
-    /** 从数据库重新读取书库、分类与归类关系，再刷新界面 */
+    /** 从数据库重新读取书库、分类、归类关系与书签，再刷新界面 */
     private suspend fun reload() {
         val data = withContext(Dispatchers.IO) {
             Triple(app.db.listBooks(), app.db.listCategories(), app.db.bookCategoryMap())
         }
+        val bm = withContext(Dispatchers.IO) { app.db.allBookmarks() }
         allBooks.clear()
         allBooks.addAll(data.first)
         categories = data.second
         bookCats = data.third
+        bookMarks = bm
         if (filter == FILTER_UNCATEGORIZED && categories.isEmpty()) filter = FILTER_ALL
         if (filter >= 0 && categories.none { it.id == filter }) filter = FILTER_ALL
         applyViewState()
@@ -791,6 +986,16 @@ class MainActivity : ComponentActivity() {
         } else {
             books.sortWith(compareByDescending { it.pinned })
         }
+        // 系列归组只在书架「全部」、没有搜索/状态筛选，也不在多选模式时生效
+        val eligible = q.isEmpty() && filter == FILTER_ALL && statusFilter == STATUS_ALL && !selecting
+        val series = if (eligible) buildSeries(books) else emptyList()
+        if (series.isNotEmpty()) {
+            val memberIds = HashSet<Long>()
+            for (s in series) for (b in s.books) memberIds.add(b.id)
+            books.removeAll { it.id in memberIds }
+        }
+        seriesShown = series
+        rebuildSeries(series)
         listAdapter.notifyDataSetChanged()
         gridAdapter.notifyDataSetChanged()
         rebuildChips()
@@ -800,10 +1005,10 @@ class MainActivity : ComponentActivity() {
         if (none) searchWrap.visibility = View.GONE
         btnSearch.visibility = if (none) View.GONE else View.VISIBLE
         btnSort.visibility = if (none) View.GONE else View.VISIBLE
-        fab.visibility = if (none) View.GONE else View.VISIBLE
+        btnMulti.visibility = if (none) View.GONE else View.VISIBLE
         filterBox.visibility = if (none) View.GONE else View.VISIBLE
         list.visibility = if (none || books.isEmpty()) View.GONE else View.VISIBLE
-        val filteredOut = !none && books.isEmpty()
+        val filteredOut = !none && books.isEmpty() && seriesShown.isEmpty()
         filterEmpty.visibility = if (filteredOut) View.VISIBLE else View.GONE
         if (filteredOut) {
             filterEmpty.text = when {
@@ -813,8 +1018,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         // 只在「全部」且没有搜索/状态筛选时显示继续阅读条，避免和筛选结果抢空间
-        rebuildContinue(!none && shouldShowContinue())
+        rebuildContinue(!none && !selecting && shouldShowContinue())
         updateSubtitle()
+        updateFab()
+        applySelectionChrome()
     }
 
     /** 最近读过的 2~3 本：封面 + 书名 + 进度，点一下直接回到上次位置 */
@@ -873,6 +1080,773 @@ class MainActivity : ComponentActivity() {
         bar.fraction = progressPerMille(b) / 1000f
         row.addView(texts, lp(0, WC, 1f))
         return row
+    }
+
+    /** 悬浮「＋」的显示状态：空书库、多选模式或撤销提示条显示时先收起，避免遮挡 */
+    private fun updateFab() {
+        if (!::fab.isInitialized) return
+        val none = allBooks.isEmpty()
+        val undoShowing = ::undoBar.isInitialized && undoBar.visibility == View.VISIBLE
+        fab.visibility = if (none || selecting || undoShowing) View.GONE else View.VISIBLE
+    }
+
+    // ---------- 搜索历史与命中高亮 ----------
+
+    private fun addSearchHistory(raw: String) {
+        val q = raw.trim()
+        if (q.isEmpty()) return
+        app.searchHistory = listOf(q) + app.searchHistory.filter { !it.equals(q, ignoreCase = true) }
+        rebuildHistory()
+    }
+
+    /** 重建搜索框下方的最近搜索：只在搜索展开、关键词为空且有历史时显示 */
+    private fun rebuildHistory() {
+        if (!::historyBox.isInitialized) return
+        historyBox.removeAllViews()
+        val hist = app.searchHistory
+        val show = searchWrap.visibility == View.VISIBLE && query.isEmpty() && hist.isNotEmpty()
+        historyBox.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(4))
+        }
+        head.addView(tv("最近搜索", 12f, C.dim, true), lp(0, WC, 1f))
+        head.addView(tv("清空", 12f, C.accent, true).apply {
+            setPadding(dp(12), dp(6), dp(2), dp(6))
+            rippleBackground()
+            setOnClickListener {
+                app.searchHistory = emptyList()
+                rebuildHistory()
+            }
+        })
+        historyBox.addView(head, lp(MP, WC))
+        for (k in hist) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), 0, 0, 0)
+                background = rippleRoundBg(0x00000000, 10, null, 1, 0x1FFFFFFF)
+                setOnClickListener {
+                    searchInput.setText(k)
+                    searchInput.setSelection(k.length)
+                }
+            }
+            row.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_clock)
+                imageTintList = ColorStateList.valueOf(C.dim)
+            }, lp(dp(16), dp(16)))
+            row.addView(tv(k, 14f, C.text).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(10), dp(9), dp(8), dp(9))
+            }, lp(0, WC, 1f))
+            row.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_close)
+                imageTintList = ColorStateList.valueOf(C.dim)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                rippleBackground()
+                contentDescription = "删除这条搜索记录"
+                setOnClickListener {
+                    app.searchHistory = app.searchHistory.filter { it != k }
+                    rebuildHistory()
+                }
+            }, lp(dp(34), dp(34)))
+            historyBox.addView(row, lp(MP, WC).apply { topMargin = dp(2) })
+        }
+    }
+
+    /** 书名里命中的关键词用琥珀色加粗高亮 */
+    private fun highlightTitle(title: String, tokens: List<String>): CharSequence {
+        if (tokens.isEmpty()) return title
+        val low = title.lowercase()
+        val marks = BooleanArray(title.length)
+        var any = false
+        for (t in tokens) {
+            if (t.isEmpty()) continue
+            val tl = t.lowercase()
+            var idx = low.indexOf(tl)
+            while (idx >= 0) {
+                for (i in idx until (idx + tl.length).coerceAtMost(marks.size)) marks[i] = true
+                any = true
+                idx = low.indexOf(tl, idx + tl.length.coerceAtLeast(1))
+            }
+        }
+        if (!any) return title
+        val sb = SpannableStringBuilder(title)
+        var i = 0
+        while (i < title.length) {
+            if (marks[i]) {
+                var j = i
+                while (j < title.length && marks[j]) j++
+                sb.setSpan(ForegroundColorSpan(C.accent), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(StyleSpan(Typeface.BOLD), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                i = j
+            } else {
+                i++
+            }
+        }
+        return sb
+    }
+
+    /** 关键词是否靠拼音首字母命中（标题里没有直接出现这些词） */
+    private fun pinyinHit(b: Book, tokens: List<String>): Boolean {
+        if (tokens.isEmpty()) return false
+        if (tokens.any { b.title.contains(it, ignoreCase = true) }) return false
+        return matchesTokens(b, tokens)
+    }
+
+    // ---------- 系列自动归组 ----------
+
+    /** 从标题里拆出系列前缀：「海贼王 第3卷」→「海贼王」；「第2话」这种没有前缀的按单位归组，返回「第话」 */
+    private fun seriesKeyOf(title: String): String? {
+        val m = SERIES_RE.matchEntire(title.trim()) ?: return null
+        val raw = m.groupValues[1].trim().trimEnd(' ', '_', '-', '·', '—', '第').trim()
+        if (raw.isNotEmpty()) return raw
+        // 只有「第 N 话/卷/册…」没有前缀：按单位归组（「第2话」「第10话」→ 同一系列）
+        val unit = m.groupValues[3]
+        return if (unit.isNotEmpty()) "第$unit" else null
+    }
+
+    /** 系列显示名：普通前缀直接用前缀；「第话」这种无前缀组显示为「第 N 话」 */
+    private fun seriesNameOf(key: String): String =
+        if (key.length == 2 && key[0] == '第' && SERIES_UNITS.indexOf(key[1]) >= 0) "第 N ${key[1]}" else key
+
+    /** 从当前展示列表里找出同名系列（同一前缀至少 2 册），成员按编号自然排序 */
+    private fun buildSeries(list: List<Book>): List<Series> {
+        val groups = LinkedHashMap<String, ArrayList<Book>>()
+        for (b in list) {
+            val key = seriesKeyOf(b.title) ?: continue
+            groups.getOrPut(key) { ArrayList() }.add(b)
+        }
+        val out = ArrayList<Series>()
+        for ((key, members) in groups) {
+            if (members.size < 2) continue
+            members.sortWith { a, b -> compareTitles(a.title, b.title) }
+            out.add(Series(key, seriesNameOf(key), members))
+        }
+        out.sortWith { a, b -> compareTitles(a.name, b.name) }
+        return out
+    }
+
+    private fun rebuildSeries(series: List<Series>) {
+        if (!::seriesBox.isInitialized) return
+        seriesBox.removeAllViews()
+        if (series.isEmpty()) {
+            seriesBox.visibility = View.GONE
+            return
+        }
+        seriesBox.visibility = View.VISIBLE
+        for (s in series) {
+            seriesBox.addView(seriesCard(s), lp(MP, WC).apply { setMargins(dp(16), dp(4), dp(16), dp(4)) })
+        }
+    }
+
+    private fun seriesCard(s: Series): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(12), dp(14), dp(12))
+            background = rippleRoundBg(C.surface, 18, C.line, 1, 0x1AFFFFFF)
+            setOnClickListener { showSeriesSheet(s) }
+        }
+        // 左侧：最多三本封面错位叠放
+        val stack = FrameLayout(this)
+        for ((i, b) in s.books.take(3).withIndex()) {
+            val iv = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = roundBg(C.surfaceHi, 7, C.line, 1)
+                clipToOutline = true
+                elevation = dpF(i)
+            }
+            stack.addView(iv, FrameLayout.LayoutParams(dp(38), dp(54)).apply {
+                leftMargin = dp(13) * i
+                topMargin = dp(3) * i
+            })
+            b.coverDoc?.let { Covers.load(this, iv, Pages.uri(b.treeUri, it), 130) }
+        }
+        card.addView(stack, lp(dp(66), dp(60)))
+        val mid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        mid.addView(tv(s.name, 16f, C.text, true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        val read = s.books.count { statusOf(it) != STATUS_UNREAD }
+        var sum = 0
+        for (b in s.books) sum += progressPerMille(b)
+        val avg = if (s.books.isEmpty()) 0 else sum / s.books.size
+        mid.addView(tv("共 ${s.books.size} 册 · 已读 $read 册", 12.5f, C.dim).apply { setPadding(0, dp(5), 0, 0) })
+        val bar = ThinProgressView(this)
+        mid.addView(bar, lp(MP, dp(4)).apply { topMargin = dp(9) })
+        bar.fraction = avg / 1000f
+        card.addView(mid, lp(0, WC, 1f))
+        card.addView(tv("展开 ›", 12.5f, C.accent, true))
+        return card
+    }
+
+    /** 展开系列：底部弹层列出全部分册，点一册直接打开阅读 */
+    private fun showSeriesSheet(s: Series) {
+        showSheet("系列 · ${s.name}") { sheet, d ->
+            sheet.addView(
+                tv("共 ${s.books.size} 册，按编号排列", 12f, C.dim).apply { setPadding(dp(2), 0, 0, dp(8)) },
+                lp(MP, WC)
+            )
+            for (b in s.books) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    background = rippleRoundBg(0x00000000, 14, null, 1, 0x1FFFFFFF)
+                    setOnClickListener {
+                        d.dismiss()
+                        openReader(b)
+                    }
+                }
+                val cover = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = roundBg(C.surfaceHi, 8, C.line, 1)
+                    clipToOutline = true
+                }
+                row.addView(cover, lp(dp(38), dp(52)))
+                b.coverDoc?.let { Covers.load(this, cover, Pages.uri(b.treeUri, it), 130) }
+                val texts = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), 0, dp(8), 0)
+                }
+                texts.addView(tv(b.title, 14.5f, C.text, true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                texts.addView(tv(progressText(b), 12f, C.dim).apply { setPadding(0, dp(4), 0, 0) })
+                row.addView(texts, lp(0, WC, 1f))
+                row.addView(ImageView(this).apply {
+                    setImageResource(R.drawable.ic_chevron_right)
+                    imageTintList = ColorStateList.valueOf(C.dim)
+                }, lp(dp(18), dp(18)))
+                sheet.addView(row, lp(MP, WC))
+            }
+        }
+    }
+
+    // ---------- 批量选择 ----------
+
+    private fun selectedBooks(): List<Book> = allBooks.filter { it.id in selected }
+
+    private fun enterSelection() {
+        if (allBooks.isEmpty()) return
+        selecting = true
+        selected.clear()
+        if (searchWrap.visibility == View.VISIBLE) setSearchOpen(false)
+        hideUndo()
+        applyViewState()
+        Toast.makeText(this, "点击漫画勾选，可批量置顶、设置分类或移出", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun exitSelection() {
+        if (!selecting) return
+        selecting = false
+        selected.clear()
+        applyViewState()
+    }
+
+    private fun toggleSelect(b: Book) {
+        if (!selected.add(b.id)) selected.remove(b.id)
+        selTitle.text = "已选 ${selected.size} 册"
+        list.adapter?.notifyDataSetChanged()
+    }
+
+    /** 多选模式下的界面：顶栏换成选择栏，隐藏搜索/筛选/继续阅读/系列/悬浮按钮，底部出现操作栏 */
+    private fun applySelectionChrome() {
+        if (!::selBar.isInitialized) return
+        selTitle.text = "已选 ${selected.size} 册"
+        selBar.visibility = if (selecting) View.VISIBLE else View.GONE
+        selActions.visibility = if (selecting && books.isNotEmpty()) View.VISIBLE else View.GONE
+        if (selecting) {
+            topBar.visibility = View.GONE
+            searchWrap.visibility = View.GONE
+            filterBox.visibility = View.GONE
+            resultRow.visibility = View.GONE
+            continueWrap.visibility = View.GONE
+            seriesWrap.visibility = View.GONE
+            emptyView.visibility = View.GONE
+            filterEmpty.visibility = View.GONE
+        } else {
+            topBar.visibility = View.VISIBLE
+        }
+    }
+
+    private fun pinSelected() {
+        if (selected.isEmpty()) {
+            Toast.makeText(this, "先选择要置顶的漫画", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val ids = selected.toList()
+        for (i in allBooks.indices) {
+            if (allBooks[i].id in selected) allBooks[i] = allBooks[i].copy(pinned = true)
+        }
+        app.io.launch { for (id in ids) app.db.setPinned(id, true) }
+        selecting = false
+        selected.clear()
+        applyViewState()
+        Toast.makeText(this, "已置顶 ${ids.size} 册，固定在书库最前面", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun assignSelected() {
+        if (selected.isEmpty()) {
+            Toast.makeText(this, "先选择要设置分类的漫画", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val targets = selectedBooks().map { it.id }
+        val cats = categories
+        if (cats.isEmpty()) {
+            promptNewCategory { newId ->
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        for (id in targets) app.db.setBookCategories(id, setOf(newId))
+                    }
+                    selecting = false
+                    selected.clear()
+                    reload()
+                    Toast.makeText(this@MainActivity, "已创建分类并加入 ${targets.size} 册", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
+        // 初始勾选：所有选中书共有的分类；保存时用勾选结果覆盖这几册原来的分类
+        val checked = BooleanArray(cats.size) { i -> targets.all { id -> bookCats[id]?.contains(cats[i].id) == true } }
+        val d = AlertDialog.Builder(this, R.style.AppDialog)
+            .setTitle("设置分类（${targets.size} 册）")
+            .setMultiChoiceItems(cats.map { it.name }.toTypedArray(), checked) { _, i, v -> checked[i] = v }
+            .setNegativeButton("取消", null)
+            .setNeutralButton("新建分类", null)
+            .setPositiveButton("保存", null)
+            .create()
+        d.show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(C.accent)
+        d.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(C.text)
+        d.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(C.dim)
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+            val ids = cats.indices.filter { checked[it] }.map { cats[it].id }.toSet()
+            d.dismiss()
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    for (id in targets) app.db.setBookCategories(id, ids)
+                }
+                selecting = false
+                selected.clear()
+                reload()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ids.isEmpty()) "已清空 ${targets.size} 册的分类" else "已更新 ${targets.size} 册的分类",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        d.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            d.dismiss()
+            val base = cats.indices.filter { checked[it] }.map { cats[it].id }.toSet()
+            promptNewCategory { newId ->
+                lifecycleScope.launch {
+                    val all = base + newId
+                    withContext(Dispatchers.IO) {
+                        for (id in targets) app.db.setBookCategories(id, all)
+                    }
+                    selecting = false
+                    selected.clear()
+                    reload()
+                    Toast.makeText(this@MainActivity, "已新建分类并更新 ${targets.size} 册", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun removeSelected() {
+        if (selected.isEmpty()) {
+            Toast.makeText(this, "先选择要移出的漫画", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val targets = selectedBooks()
+        confirmDialog(
+            this,
+            "移除选中的 ${targets.size} 册？",
+            "只是从书库中移出；应用私有目录里的副本会先移入回收站（7 天后自动清理），可在底部提示条撤销，不会删除手机里的图片文件。",
+            "移除"
+        ) {
+            selecting = false
+            selected.clear()
+            removeBooks(targets)
+        }
+    }
+
+    // ---------- 移出与撤销（L3） ----------
+
+    /** 移出一册或多册：私有目录副本先移入 files/trash，数据库记录移走后保留快照供撤销 */
+    private fun removeBooks(targets: List<Book>) {
+        if (targets.isEmpty()) return
+        val catsSnapshot = targets.associate { it.id to (bookCats[it.id] ?: emptySet()) }
+        lifecycleScope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                val trashRoot = File(filesDir, "trash")
+                trashRoot.mkdirs()
+                val out = ArrayList<RemovedBook>()
+                for (bb in targets) {
+                    val pages = app.db.pageEntries(bb.id)
+                    val marks = app.db.bookmarks(bb.id)
+                    val cats = catsSnapshot[bb.id] ?: emptySet()
+                    var dir: File? = null
+                    var trash: File? = null
+                    if (Pages.isLocal(bb.treeUri)) {
+                        val d = runCatching { Pages.localDir(bb.treeUri) }.getOrNull()
+                        if (d != null && d.exists()) {
+                            val t = File(trashRoot, "${System.currentTimeMillis()}_${d.name}")
+                            if (d.renameTo(t)) {
+                                dir = d
+                                trash = t
+                            }
+                        }
+                    }
+                    app.db.removeBook(bb.id)
+                    out.add(RemovedBook(bb, pages, cats, marks, dir, trash))
+                }
+                out
+            }
+            if (isDestroyed) return@launch
+            undoList = removed
+            reload()
+            showUndo(removed)
+        }
+    }
+
+    private fun showUndo(items: List<RemovedBook>) {
+        if (items.isEmpty()) return
+        undoJob?.cancel()
+        undoText.text = if (items.size == 1) "已移出《${items[0].book.title}》" else "已移出 ${items.size} 册"
+        undoSub.text = if (items.any { it.trash != null }) "副本已移入回收站，7 天后自动清理" else "不会删除手机里的图片文件"
+        undoBar.animate().cancel()
+        undoBar.alpha = 0f
+        undoBar.visibility = View.VISIBLE
+        undoBar.animate().alpha(1f).setDuration(150).start()
+        updateFab()
+        undoJob = lifecycleScope.launch {
+            delay(9000)
+            hideUndo()
+        }
+    }
+
+    private fun hideUndo() {
+        undoJob?.cancel()
+        undoJob = null
+        if (!::undoBar.isInitialized || undoBar.visibility != View.VISIBLE) return
+        undoBar.animate().cancel()
+        undoBar.animate().alpha(0f).setDuration(150).withEndAction {
+            undoBar.visibility = View.GONE
+            undoList = emptyList()
+            updateFab()
+        }.start()
+    }
+
+    private fun undoRemove() {
+        val items = undoList
+        if (items.isEmpty()) return
+        // 先清空并收起提示条，避免恢复过程中重复点击导致重复写回
+        undoList = emptyList()
+        undoJob?.cancel()
+        undoJob = null
+        undoBar.animate().cancel()
+        undoBar.visibility = View.GONE
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                for (it in items) {
+                    val dir = it.dir
+                    val trash = it.trash
+                    if (dir != null && trash != null && !dir.exists() && trash.exists()) {
+                        dir.parentFile?.mkdirs()
+                        if (!trash.renameTo(dir)) {
+                            runCatching {
+                                trash.copyRecursively(dir, overwrite = true)
+                                trash.deleteRecursively()
+                            }
+                        }
+                    }
+                    app.db.restoreBook(it.book, it.pages, it.cats, it.marks)
+                }
+            }
+            undoList = emptyList()
+            undoBar.animate().cancel()
+            undoBar.visibility = View.GONE
+            reload()
+            Toast.makeText(
+                this@MainActivity,
+                if (items.size == 1) "已恢复《${items[0].book.title}》" else "已恢复 ${items.size} 册",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    // ---------- 备份与迁移（M2） ----------
+
+    private fun showMigrateSheet() {
+        showSheet("备份与迁移") { sheet, d ->
+            sheet.addView(
+                tv(
+                    "把阅读进度、分类、书签、置顶与偏好设置导出为一个 JSON 文本文件；只包含文字记录，不包含任何漫画图片。换机或重装后，在新设备的书库导入同样的漫画，再从这里导入备份，就能恢复进度与书签。",
+                    12.5f, C.dim
+                ).apply { setLineSpacing(0f, 1.45f) },
+                lp(MP, WC)
+            )
+            val btns = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(16), 0, dp(2))
+            }
+            btns.addView(tv("导出为 JSON 文件", 14f, C.onAccent, true).apply {
+                gravity = Gravity.CENTER
+                background = rippleRoundBg(C.accent, 14, null, 1, 0x33000000)
+                setOnClickListener {
+                    d.dismiss()
+                    exportData()
+                }
+            }, lp(0, dp(46), 1f))
+            btns.addView(tv("从文件导入", 14f, C.text, true).apply {
+                gravity = Gravity.CENTER
+                background = rippleRoundBg(C.surfaceHi, 14, C.line, 1, 0x1FFFFFFF)
+                setOnClickListener {
+                    d.dismiss()
+                    pickImport.launch(arrayOf("*/*"))
+                }
+            }, lp(0, dp(46), 1f).apply { marginStart = dp(8) })
+            sheet.addView(btns, lp(MP, WC))
+            sheet.addView(
+                tv("备份文件只保存在你选择的位置，不会上传到任何服务器。", 11.5f, C.dim).apply {
+                    setPadding(dp(2), dp(10), 0, 0)
+                },
+                lp(MP, WC)
+            )
+        }
+    }
+
+    private fun exportData() {
+        lifecycleScope.launch {
+            val json = withContext(Dispatchers.IO) { runCatching { buildBackupJson() }.getOrNull() }
+            if (json == null) {
+                Toast.makeText(this@MainActivity, "生成备份失败", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            pendingExport = json
+            val name = "本地漫画-备份-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".json"
+            runCatching { pickExport.launch(name) }.onFailure {
+                pendingExport = null
+                Toast.makeText(this@MainActivity, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** 生成备份 JSON：只含文字记录（书库信息、进度、分类、书签、置顶与偏好设置），不含任何图片 */
+    private fun buildBackupJson(): String {
+        val all = app.db.listBooks()
+        val cats = app.db.listCategories()
+        val catMap = app.db.bookCategoryMap()
+        val marks = app.db.allBookmarks()
+        val root = JSONObject()
+        root.put("app", "本地漫画")
+        root.put("schema", BACKUP_SCHEMA)
+        root.put("exportedAt", System.currentTimeMillis())
+        root.put("version", runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty())
+        root.put("preferences", JSONObject().apply {
+            put("privacyMode", app.privacyMode)
+            put("sortByName", app.sortByName)
+            put("libraryGrid", app.libraryGrid)
+            put("readerBrightness", app.readerBrightness)
+            put("readerBg", app.readerBg)
+            put("readerLock", app.readerLock)
+            put("readerPageFade", app.readerPageFade)
+            put("tapZones", app.tapZones)
+            put("volumePaging", app.volumePaging)
+            put("autoScrollSpeed", app.autoScrollSpeed)
+            put("autoPageSec", app.autoPageSec)
+            put("searchHistory", JSONArray(app.searchHistory))
+        })
+        root.put("categories", JSONArray().apply {
+            for (c in cats) {
+                put(JSONObject().apply {
+                    put("id", c.id)
+                    put("name", c.name)
+                })
+            }
+        })
+        root.put("books", JSONArray().apply {
+            for (b in all) {
+                put(JSONObject().apply {
+                    put("title", b.title)
+                    put("treeUri", b.treeUri)
+                    put("docId", b.docId)
+                    put("mode", b.mode)
+                    put("modeManual", b.modeManual)
+                    put("pageCount", b.pageCount)
+                    put("progressPage", b.progressPage)
+                    put("progressOffset", b.progressOffset.toDouble())
+                    put("lastReadAt", b.lastReadAt)
+                    put("rtl", b.rtl)
+                    put("pinned", b.pinned)
+                    put("categories", JSONArray().apply {
+                        for (cid in catMap[b.id].orEmpty()) {
+                            cats.firstOrNull { it.id == cid }?.let { put(it.name) }
+                        }
+                    })
+                    put("bookmarks", JSONArray(marks[b.id].orEmpty()))
+                })
+            }
+        })
+        return root.toString(2)
+    }
+
+    private fun importData(uri: Uri) {
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: return@runCatching null
+                    val root = JSONObject(text)
+                    if (root.optString("app") != "本地漫画" || root.optInt("schema", 0) != BACKUP_SCHEMA) {
+                        return@runCatching null
+                    }
+                    applyBackup(root)
+                }.getOrNull()
+            }
+            if (res == null) {
+                Toast.makeText(this@MainActivity, "无法读取这个备份文件（格式不对或已损坏）", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            // 备份里的偏好设置已写入，同步界面
+            applyPrivacy()
+            privacySwitch.setChecked(app.privacyMode, false)
+            applyLayoutMode()
+            statusFilter = STATUS_ALL
+            filter = FILTER_ALL
+            if (searchInput.text.isNotEmpty()) searchInput.setText("") else {
+                query = ""
+                applyViewState()
+            }
+            reload()
+            refreshStorage(mineStorage)
+            val (restored, skipped, taken) = res
+            Toast.makeText(
+                this@MainActivity,
+                "已恢复 $restored 册的进度、分类与书签（书签 $taken 个）" +
+                    if (skipped > 0) "；书库里没有的 $skipped 册已跳过" else "",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    /**
+     * 应用备份（在 IO 线程执行）：偏好设置直接覆盖；分类按名称匹配或新建；
+     * 书按 (treeUri, docId) 或书名匹配，恢复进度、方向、锁屏方向、置顶、分类与书签；匹配不到的书跳过。
+     */
+    private fun applyBackup(root: JSONObject): Triple<Int, Int, Int> {
+        val prefs = root.optJSONObject("preferences")
+        if (prefs != null) {
+            if (prefs.has("privacyMode")) app.privacyMode = prefs.optBoolean("privacyMode", app.privacyMode)
+            if (prefs.has("sortByName")) app.sortByName = prefs.optBoolean("sortByName", app.sortByName)
+            if (prefs.has("libraryGrid")) app.libraryGrid = prefs.optBoolean("libraryGrid", app.libraryGrid)
+            if (prefs.has("readerBrightness")) app.readerBrightness = prefs.optInt("readerBrightness", app.readerBrightness)
+            if (prefs.has("readerBg")) app.readerBg = prefs.optInt("readerBg", app.readerBg)
+            if (prefs.has("readerLock")) app.readerLock = prefs.optInt("readerLock", app.readerLock)
+            if (prefs.has("readerPageFade")) app.readerPageFade = prefs.optBoolean("readerPageFade", app.readerPageFade)
+            if (prefs.has("tapZones")) app.tapZones = prefs.optBoolean("tapZones", app.tapZones)
+            if (prefs.has("volumePaging")) app.volumePaging = prefs.optBoolean("volumePaging", app.volumePaging)
+            if (prefs.has("autoScrollSpeed")) app.autoScrollSpeed = prefs.optInt("autoScrollSpeed", app.autoScrollSpeed)
+            if (prefs.has("autoPageSec")) app.autoPageSec = prefs.optInt("autoPageSec", app.autoPageSec)
+            val sh = prefs.optJSONArray("searchHistory")
+            if (sh != null) {
+                val list = ArrayList<String>()
+                for (i in 0 until sh.length()) {
+                    val s = sh.optString(i, "").trim()
+                    if (s.isNotEmpty()) list.add(s)
+                }
+                app.searchHistory = list
+            }
+        }
+        // 分类按名称匹配，书库里没有的自动新建
+        val catIdByName = HashMap<String, Long>()
+        for (c in app.db.listCategories()) catIdByName[c.name] = c.id
+        val rawCats = root.optJSONArray("categories")
+        if (rawCats != null) {
+            for (i in 0 until rawCats.length()) {
+                val o = rawCats.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").trim()
+                if (name.isNotEmpty() && !catIdByName.containsKey(name)) catIdByName[name] = app.db.addCategory(name)
+            }
+        }
+        val books = app.db.listBooks()
+        val arr = root.optJSONArray("books") ?: return Triple(0, 0, 0)
+        var restored = 0
+        var skipped = 0
+        var markCount = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val title = o.optString("title", "")
+            val treeUri = o.optString("treeUri", "")
+            val docId = o.optString("docId", "")
+            val b = books.firstOrNull { it.treeUri == treeUri && it.docId == docId }
+                ?: books.firstOrNull { it.title == title }
+            if (b == null) {
+                skipped++
+                continue
+            }
+            val page = o.optInt("progressPage", 0).coerceIn(0, (b.pageCount - 1).coerceAtLeast(0))
+            val mode = if (o.optInt("mode", b.mode) == MODE_VERTICAL) MODE_VERTICAL else MODE_HORIZONTAL
+            val offset = if (mode == MODE_VERTICAL) o.optDouble("progressOffset", 0.0).toFloat().coerceIn(0f, 1f) else 0f
+            app.db.restoreProgress(
+                b.id, mode, o.optBoolean("modeManual", b.modeManual), page, offset,
+                o.optLong("lastReadAt", b.lastReadAt), o.optBoolean("rtl", b.rtl), o.optBoolean("pinned", b.pinned)
+            )
+            val names = o.optJSONArray("categories")
+            val ids = HashSet<Long>()
+            if (names != null) {
+                for (j in 0 until names.length()) {
+                    catIdByName[names.optString(j, "").trim()]?.let { ids.add(it) }
+                }
+            }
+            app.db.setBookCategories(b.id, ids)
+            val bm = o.optJSONArray("bookmarks")
+            val pages = ArrayList<Int>()
+            if (bm != null) {
+                for (j in 0 until bm.length()) {
+                    val p = bm.optInt(j, -1)
+                    if (p in 0 until b.pageCount) pages.add(p)
+                }
+            }
+            app.db.setBookmarks(b.id, pages)
+            markCount += pages.size
+            restored++
+        }
+        return Triple(restored, skipped, markCount)
+    }
+
+    // ---------- 关于：内置更新说明（M3） ----------
+
+    private fun showUpdateNotes(ver: String) {
+        val box = dialogBox(this)
+        box.addView(dialogTitle(this, "本地漫画 v$ver 更新说明"))
+        box.addView(tv("本次更新", 12.5f, C.accent, true).apply { setPadding(0, dp(12), 0, dp(2)) })
+        for ((i, line) in Changelog.current.withIndex()) {
+            box.addView(tv("${i + 1}. $line", 13.5f, C.text).apply {
+                setLineSpacing(0f, 1.42f)
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+        box.addView(View(this), lp(MP, dp(8)))
+        val sv = ScrollView(this).apply { addView(box) }
+        val d = AlertDialog.Builder(this, R.style.AppDialog)
+            .setView(sv)
+            .setPositiveButton("关闭", null)
+            .create()
+        d.show()
+        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(C.accent)
     }
 
     private fun rebuildChips() {
@@ -935,13 +1909,15 @@ class MainActivity : ComponentActivity() {
 
     // ---------- 阅读状态与进度文案 ----------
 
-    /** 阅读状态：未读 / 在读 / 已读完。横向翻到最后一页或纵向滚到最后一页底部即算读完 */
+    /** 阅读状态：未读 / 在读 / 已读完。横向翻到最后一页或纵向滚到最后一页（滚到底）即算读完 */
     private fun statusOf(b: Book): Int {
         if (b.pageCount <= 0) return STATUS_UNREAD
         return if (b.mode == MODE_VERTICAL) {
             when {
                 b.progressPage <= 0 && b.progressOffset <= 0.01f -> STATUS_UNREAD
-                b.progressPage >= b.pageCount - 1 && b.progressOffset >= 0.96f -> STATUS_FINISHED
+                // 纵向：滚到最后一页即算读完（滚动到底时阅读器会把进度记为最后一页、offset=1；
+                // 不再要求 offset 接近 1，避免末尾页较短或很长时永远判不出读完）
+                b.progressPage >= b.pageCount - 1 -> STATUS_FINISHED
                 else -> STATUS_READING
             }
         } else {
@@ -1194,19 +2170,13 @@ class MainActivity : ComponentActivity() {
             this,
             "移除《${bb.title}》？",
             when {
-                gallery -> "只是从书库中移出，并删除应用私有目录里复制的图片副本，不会删除相册里的原图。"
-                local -> "只是从书库中移出，并删除应用私有目录里解压出的副本，不会删除原始压缩包。"
+                gallery -> "只是从书库中移出；应用私有目录里复制的图片副本会先移入回收站（7 天后自动清理），可在底部提示条撤销，不会删除相册里的原图。"
+                local -> "只是从书库中移出；应用私有目录里解压出的副本会先移入回收站（7 天后自动清理），可在底部提示条撤销，不会删除原始压缩包。"
                 else -> "只是从书库中移出，不会删除手机里的图片文件。"
             },
             "移除"
         ) {
-            lifecycleScope.launch {
-                withContext(Dispatchers.IO) {
-                    if (local) runCatching { Pages.localDir(bb.treeUri).deleteRecursively() }
-                    app.db.removeBook(bb.id)
-                }
-                reload()
-            }
+            removeBooks(listOf(bb))
         }
     }
 
@@ -1460,7 +2430,7 @@ class MainActivity : ComponentActivity() {
 
     // ---------- 最近：阅读历史 ----------
 
-    /** 重建「最近」分区：按最近阅读时间倒序列出读过的书 */
+    /** 重建「最近」分区：按最近阅读时间倒序列出读过的书，下面汇总全部书签（点一下直达该页） */
     private fun rebuildRecent() {
         recentBox.removeAllViews()
         val read = allBooks.filter { it.lastReadAt > 0 }.sortedByDescending { it.lastReadAt }
@@ -1473,6 +2443,61 @@ class MainActivity : ComponentActivity() {
         for (b in read) {
             recentBox.addView(recentRow(b), lp(MP, WC).apply { setMargins(dp(16), dp(4), dp(16), dp(4)) })
         }
+        // 书签汇总：按书列出全部书签页，点一下直接跳到那一页
+        val marks = ArrayList<Pair<Book, Int>>()
+        for (b in read) {
+            for (p in bookMarks[b.id].orEmpty()) {
+                if (p in 0 until b.pageCount) marks.add(b to p)
+            }
+        }
+        if (marks.isEmpty()) return
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, 0, 0)
+        }
+        head.addView(tv("书签", 12.5f, C.accent, true))
+        head.addView(tv(" · ${marks.size} 个", 12.5f, C.dim).apply { setPadding(dp(2), 0, 0, 0) }, lp(0, WC, 1f))
+        head.addView(tv("点一下直达该页", 11.5f, C.dim))
+        recentBox.addView(head, lp(MP, WC).apply { setMargins(dp(20), dp(16), dp(20), dp(4)) })
+        for ((b, p) in marks) {
+            recentBox.addView(recentMarkRow(b, p), lp(MP, WC).apply { setMargins(dp(16), dp(4), dp(16), dp(4)) })
+        }
+    }
+
+    /** 「最近」页里的一条书签：小封面 + 书名 + 第 N 页 + 箭头，点击打开阅读器并跳到该页 */
+    private fun recentMarkRow(b: Book, page: Int): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+            setOnClickListener { openReader(b, page) }
+        }
+        val cover = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = roundBg(C.surfaceHi, 8, C.line, 1)
+            clipToOutline = true
+        }
+        row.addView(cover, lp(dp(40), dp(54)))
+        b.coverDoc?.let { Covers.load(this, cover, Pages.uri(b.treeUri, it), 130) }
+        val mid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        mid.addView(tv(b.title, 14.5f, C.text, true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        mid.addView(tv("第 ${page + 1} 页 · 共 ${b.pageCount} 页", 12f, C.accent, true).apply {
+            setPadding(0, dp(5), 0, 0)
+        })
+        row.addView(mid, lp(0, WC, 1f))
+        row.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_chevron_right)
+            imageTintList = ColorStateList.valueOf(C.dim)
+        }, lp(dp(18), dp(18)))
+        return row
     }
 
     private fun recentRow(b: Book): View {
@@ -1728,7 +2753,8 @@ class MainActivity : ComponentActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val b = books[position]
-            holder.title.text = b.title
+            val tokens = viewTokens()
+            holder.title.text = highlightTitle(b.title, tokens)
             val perMille = progressPerMille(b)
             holder.bar.fraction = perMille / 1000f
             val st = statusOf(b)
@@ -1743,10 +2769,26 @@ class MainActivity : ComponentActivity() {
             holder.meta.text = buildList {
                 if (b.pinned) add("置顶")
                 add(baseMeta)
+                if (pinyinHit(b, tokens)) add("拼音首字母命中")
                 if (catNames.isNotEmpty()) add(catNames)
                 if (st != STATUS_UNREAD) add(readAgo(b.lastReadAt))
             }.joinToString(" · ")
-            holder.chip.text = if (b.mode == MODE_VERTICAL) "↕ 纵向" else "↔ 横向"
+            val c = holder.row.context
+            val isSel = selecting && b.id in selected
+            if (selecting) {
+                // 多选模式：右侧方向按钮换成勾选标记，行背景高亮
+                holder.chip.text = if (isSel) "✓" else ""
+                holder.chip.setTextColor(C.onAccent)
+                holder.chip.background = if (isSel) c.roundBg(C.accent, 14)
+                else c.rippleRoundBg(C.surfaceHi, 14, C.line, 1)
+                holder.row.background = if (isSel) c.rippleRoundBg(0x1FF2B450, 20, C.accent, 2, 0x1FFFFFFF)
+                else c.rippleRoundBg(C.surface, 20, null, 1, 0x1AFFFFFF)
+            } else {
+                holder.chip.text = if (b.mode == MODE_VERTICAL) "↕ 纵向" else "↔ 横向"
+                holder.chip.setTextColor(C.text)
+                holder.chip.background = c.rippleRoundBg(C.surfaceHi, 14, C.line, 1)
+                holder.row.background = c.rippleRoundBg(C.surface, 20, null, 1, 0x1AFFFFFF)
+            }
 
             val coverDoc = b.coverDoc
             if (coverDoc != null) {
@@ -1760,19 +2802,22 @@ class MainActivity : ComponentActivity() {
             holder.row.setOnClickListener {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
-                openReader(books[pos])
+                val bb = books[pos]
+                if (selecting) toggleSelect(bb) else openReader(bb)
             }
             holder.row.setOnLongClickListener {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener true
-                showBookSheet(books[pos])
+                val bb = books[pos]
+                if (selecting) toggleSelect(bb) else showBookSheet(bb)
                 true
             }
             holder.chip.setOnClickListener {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
                 val bb = books[pos]
-                setBookMode(bb, if (bb.mode == MODE_VERTICAL) MODE_HORIZONTAL else MODE_VERTICAL)
+                if (selecting) toggleSelect(bb)
+                else setBookMode(bb, if (bb.mode == MODE_VERTICAL) MODE_HORIZONTAL else MODE_VERTICAL)
             }
         }
 
@@ -1789,7 +2834,8 @@ class MainActivity : ComponentActivity() {
             val bar: ThinProgressView,
             val meta: TextView,
             val mode: TextView,
-            val pin: TextView
+            val pin: TextView,
+            val check: TextView
         ) : RecyclerView.ViewHolder(card)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -1843,6 +2889,17 @@ class MainActivity : ComponentActivity() {
                 topMargin = c.dp(9)
                 marginStart = c.dp(9)
             })
+            // 多选模式的勾选标记：盖在右上角方向角标的位置（两种模式只会显示一个）
+            val check = c.tv("✓", 13f, C.onAccent, true).apply {
+                gravity = Gravity.CENTER
+                background = c.roundBg(C.accent, 12)
+                visibility = View.GONE
+            }
+            coverBox.addView(check, FrameLayout.LayoutParams(c.dp(24), c.dp(24)).apply {
+                gravity = Gravity.TOP or Gravity.END
+                topMargin = c.dp(9)
+                marginEnd = c.dp(9)
+            })
             card.addView(coverBox, LinearLayout.LayoutParams(MP, WC))
 
             val info = LinearLayout(c).apply {
@@ -1858,17 +2915,33 @@ class MainActivity : ComponentActivity() {
             }
             info.addView(meta, LinearLayout.LayoutParams(WC, WC))
             card.addView(info, LinearLayout.LayoutParams(MP, WC))
-            return VH(card, cover, title, bar, meta, mode, pin)
+            return VH(card, cover, title, bar, meta, mode, pin, check)
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val b = books[position]
-            holder.title.text = b.title
+            val tokens = viewTokens()
+            holder.title.text = highlightTitle(b.title, tokens)
             val perMille = progressPerMille(b)
             holder.bar.fraction = perMille / 1000f
-            holder.meta.text = progressText(b)
+            holder.meta.text = if (pinyinHit(b, tokens)) "拼音命中" else progressText(b)
             holder.pin.visibility = if (b.pinned) View.VISIBLE else View.GONE
-            holder.mode.text = if (b.mode == MODE_VERTICAL) "↕" else "↔"
+            val c = holder.card.context
+            val isSel = selecting && b.id in selected
+            if (selecting) {
+                holder.mode.visibility = View.GONE
+                holder.check.visibility = View.VISIBLE
+                holder.check.background = if (isSel) c.roundBg(C.accent, 12)
+                else c.roundBg(0x990A0B0E.toInt(), 12, 0xCCFFFFFF.toInt(), 1)
+                holder.check.setTextColor(if (isSel) C.onAccent else 0x00000000)
+                holder.card.background = if (isSel) c.rippleRoundBg(0x1FF2B450, 18, C.accent, 2, 0x1FFFFFFF)
+                else c.rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+            } else {
+                holder.mode.visibility = View.VISIBLE
+                holder.check.visibility = View.GONE
+                holder.mode.text = if (b.mode == MODE_VERTICAL) "↕" else "↔"
+                holder.card.background = c.rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+            }
 
             val coverDoc = b.coverDoc
             if (coverDoc != null) {
@@ -1882,12 +2955,14 @@ class MainActivity : ComponentActivity() {
             holder.card.setOnClickListener {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
-                openReader(books[pos])
+                val bb = books[pos]
+                if (selecting) toggleSelect(bb) else openReader(bb)
             }
             holder.card.setOnLongClickListener {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener true
-                showBookSheet(books[pos])
+                val bb = books[pos]
+                if (selecting) toggleSelect(bb) else showBookSheet(bb)
                 true
             }
             holder.mode.setOnClickListener {
@@ -1915,3 +2990,10 @@ private const val STATUS_FINISHED = 3
 private const val TAB_SHELF = 0
 private const val TAB_RECENT = 1
 private const val TAB_MINE = 2
+
+/** 系列归组：标题 = 前缀 + 可选「第」+ 编号 + 可选量词（话/卷/册/集…） */
+private val SERIES_RE = Regex("""^(.+?)[\s_\-·—]*第?\s*(\d+)\s*([话話卷册冊集部期回章])?$""")
+private const val SERIES_UNITS = "话話卷册冊集部期回章"
+
+/** 备份 JSON 的格式版本：导入时要求一致，避免读到别的文件 */
+private const val BACKUP_SCHEMA = 1

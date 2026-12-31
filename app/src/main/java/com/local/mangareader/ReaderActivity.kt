@@ -17,11 +17,13 @@ import android.text.InputType
 import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -67,9 +69,9 @@ class ReaderActivity : ComponentActivity() {
     private var toolbar: View? = null
     private var tbTitle: TextView? = null
     private var tbPage: TextView? = null
-    private var tbMode: TextView? = null
-    private var tbDir: TextView? = null
     private var tbAuto: TextView? = null
+    private var tbAutoIcon: ImageView? = null
+    private var btnAuto: LinearLayout? = null
     private var seek: SeekBar? = null
     private var speedRow: LinearLayout? = null
     private var speedLbl: TextView? = null
@@ -131,6 +133,20 @@ class ReaderActivity : ComponentActivity() {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touching = false
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    /** 音量键翻页（可选，默认关闭）：音量上键上一页、下键下一页；纵向时滚动一屏。工具条/放大层打开时不响应 */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (app.volumePaging && prepared && zoomLayer == null && toolbar?.visibility != View.VISIBLE &&
+            (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                stepPage(if (code == KeyEvent.KEYCODE_VOLUME_DOWN) 1 else -1)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -219,6 +235,12 @@ class ReaderActivity : ComponentActivity() {
             rtl = b.rtl
             currentPage = b.progressPage.coerceIn(0, p.lastIndex)
             currentOffset = if (mode == MODE_VERTICAL) b.progressOffset.coerceIn(0f, 1f) else 0f
+            // 从「最近」页的书签汇总点进来：直接打开到指定页
+            val jumpPage = intent.getIntExtra("page", -1)
+            if (jumpPage in p.indices) {
+                currentPage = jumpPage
+                currentOffset = 0f
+            }
             prepared = true
             buildToolbar()
             updateToolbar()
@@ -423,6 +445,15 @@ class ReaderActivity : ComponentActivity() {
         if (first >= pages.size) {
             onProgress(pages.lastIndex, 1f)
             return
+        }
+        // 已经滚到不能再往下滚：末尾页可能比屏幕矮，或最后一页很长只露出上半截，
+        // 单看「首个可见页 + 页内比例」判断不出读完，这里直接记为最后一页、读完
+        if (!rv.canScrollVertically(1)) {
+            val top = lm.findViewByPosition(first)?.top ?: 0
+            if (first > 0 || top < -1) {
+                onProgress(pages.lastIndex, 1f)
+                return
+            }
         }
         val v = lm.findViewByPosition(first)
         var frac = 0f
@@ -785,17 +816,15 @@ class ReaderActivity : ComponentActivity() {
     }
 
     private fun updateAutoUi() {
-        val b = tbAuto ?: return
-        val vertical = mode == MODE_VERTICAL
-        b.text = when {
-            autoOn && vertical -> "暂停滚动"
-            autoOn -> "暂停翻页"
-            vertical -> "自动滚动"
-            else -> "自动翻页"
-        }
-        b.background = if (autoOn) rippleRoundBg(C.accent, 12, null, 1, 0x33000000)
-        else rippleRoundBg(C.surfaceHi, 12, C.line, 1)
-        b.setTextColor(if (autoOn) C.onAccent else C.text)
+        val label = tbAuto ?: return
+        val on = autoOn
+        label.text = if (on) "暂停" else "自动"
+        label.setTextColor(if (on) C.onAccent else C.text)
+        tbAutoIcon?.imageTintList = ColorStateList.valueOf(if (on) C.onAccent else C.text)
+        btnAuto?.background = if (on) rippleRoundBg(C.accent, 14, null, 1, 0x33000000)
+        else rippleRoundBg(C.surface, 14, C.line, 1, 0x1FFFFFFF)
+        // 速度滑条只在开启自动阅读后出现，平时不占位，底栏按钮不会被顶上去
+        speedRow?.visibility = if (on) View.VISIBLE else View.GONE
     }
 
     /** 速度滑条随模式切换：纵向是滚动速度（10~210 dp/秒），横向是翻页间隔（1~30 秒） */
@@ -1115,6 +1144,28 @@ class ReaderActivity : ComponentActivity() {
         tapRow.addView(tapSw, lp(dp(48), dp(28)).apply { marginStart = dp(8) })
         sheet.addView(tapRow, lp(MP, WC))
 
+        // 音量键翻页（默认关闭）
+        val volRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(14), 0, dp(4))
+        }
+        val volTexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        volTexts.addView(tv("音量键翻页", 14.5f, C.text, true))
+        volTexts.addView(
+            tv("音量上键上一页、下键下一页；纵向时滚动一屏。工具条或放大层打开时不响应。", 12f, C.dim).apply {
+                setLineSpacing(0f, 1.35f)
+                setPadding(0, dp(6), dp(12), 0)
+            }
+        )
+        volRow.addView(volTexts, lp(0, WC, 1f))
+        val volSw = PillSwitch(this).apply {
+            setChecked(app.volumePaging, false)
+            onCheckedChange = { v -> app.volumePaging = v }
+        }
+        volRow.addView(volSw, lp(dp(48), dp(28)).apply { marginStart = dp(8) })
+        sheet.addView(volRow, lp(MP, WC))
+
         ViewCompat.setOnApplyWindowInsetsListener(sheet) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             v.setPadding(dp(20), dp(10), dp(20), dp(16) + bars.bottom)
@@ -1126,6 +1177,96 @@ class ReaderActivity : ComponentActivity() {
         d.setOnDismissListener { scheduleHide() }
         d.show()
         // 阅读器本身是全屏沉浸的，设置面板窗口也铺到屏幕底并隐藏系统栏，避免底部留出一条黑带
+        d.window?.let { w ->
+            WindowCompat.setDecorFitsSystemWindows(w, false)
+            val ctrl = WindowCompat.getInsetsController(w, w.decorView)
+            ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ctrl.hide(WindowInsetsCompat.Type.systemBars())
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            w.setGravity(Gravity.BOTTOM)
+        }
+    }
+
+    // ---------- 更多操作（底部弹层） ----------
+
+    /** 底栏「更多」：切换方向 / 翻页方向 / 放大查看 / 页面管理 / 退出阅读 */
+    private fun showMoreSheet() {
+        if (pages.isEmpty()) return
+        hideBarJob?.cancel()
+        val d = Dialog(this, R.style.AppBottomSheet)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(0xFF1B1E25.toInt())
+                cornerRadii = floatArrayOf(dpF(24), dpF(24), dpF(24), dpF(24), 0f, 0f, 0f, 0f)
+            }
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+        }
+        sheet.addView(View(this).apply { background = roundBg(0xFF3A3F4A.toInt(), 2) }, lp(dp(38), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+        sheet.addView(tv("更多", 18f, C.text, true).apply { setPadding(0, dp(14), 0, dp(6)) })
+
+        fun row(icon: Int, title: String, sub: String, color: Int, onClick: () -> Unit): LinearLayout =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+                background = rippleRoundBg(0x00000000, 14, null, 1, 0x1FFFFFFF)
+                setOnClickListener { onClick() }
+                addView(ImageView(context).apply {
+                    setImageResource(icon)
+                    imageTintList = ColorStateList.valueOf(if (color == C.danger) C.danger else C.accent)
+                }, lp(dp(22), dp(22)))
+                val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                texts.addView(tv(title, 15f, color, true))
+                if (sub.isNotEmpty()) texts.addView(tv(sub, 12f, C.dim).apply { setPadding(0, dp(4), 0, 0) })
+                addView(texts, lp(0, WC, 1f).apply { marginStart = dp(14) })
+            }
+
+        val vertical = mode == MODE_VERTICAL
+        sheet.addView(row(
+            R.drawable.ic_swap,
+            if (vertical) "切为横向 · 整页滑动" else "切为纵向 · 连续滚动",
+            if (vertical) "左右整页翻阅，适合单页漫画" else "上下连续滚动，适合条漫",
+            C.text
+        ) {
+            d.dismiss()
+            toggleMode()
+        }, lp(MP, WC))
+        if (!vertical) {
+            sheet.addView(row(
+                R.drawable.ic_swap,
+                if (rtl) "翻页方向：从右往左" else "翻页方向：从左往右",
+                "点一下切换横向翻页方向",
+                C.text
+            ) {
+                d.dismiss()
+                toggleDir()
+            }, lp(MP, WC))
+        }
+        sheet.addView(row(R.drawable.ic_zoom_in, "放大查看", "从当前页正中打开，可双指缩放与拖动", C.text) {
+            d.dismiss()
+            openZoomAtCenter()
+        }, lp(MP, WC))
+        sheet.addView(row(R.drawable.ic_pages, "页面管理", "把不想看的页面从本书移除，随时可以恢复", C.text) {
+            d.dismiss()
+            openPageManager()
+        }, lp(MP, WC))
+        sheet.addView(row(R.drawable.ic_exit, "退出阅读", "", C.danger) {
+            d.dismiss()
+            finish()
+        }, lp(MP, WC))
+
+        ViewCompat.setOnApplyWindowInsetsListener(sheet) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(dp(20), dp(10), dp(20), dp(10) + bars.bottom)
+            insets
+        }
+        d.setContentView(sheet)
+        d.setOnDismissListener { scheduleHide() }
+        d.show()
         d.window?.let { w ->
             WindowCompat.setDecorFitsSystemWindows(w, false)
             val ctrl = WindowCompat.getInsetsController(w, w.decorView)
@@ -1150,15 +1291,27 @@ class ReaderActivity : ComponentActivity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scrim.addView(col, FrameLayout.LayoutParams(MP, MP))
 
+        // 顶栏：退出按钮 + 书名 + 页码胶囊（点页码打开跳页 / 书签）
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(24), dp(22), 0)
+            setPadding(dp(16), dp(20), dp(16), 0)
         }
         toolTop = top
+        val closeBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            imageTintList = ColorStateList.valueOf(C.text)
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            background = rippleRoundBg(C.surfaceHi, 19, C.line, 1, 0x1FFFFFFF)
+            contentDescription = "退出阅读"
+            clipToOutline = true
+            setOnClickListener { finish() }
+        }
+        top.addView(closeBtn, lp(dp(38), dp(38)))
         tbTitle = tv("", 15f, C.text, true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(12), 0, dp(8), 0)
         }
         top.addView(tbTitle, lp(0, WC, 1f))
         tbPage = tv("", 13f, C.accent, true).apply {
@@ -1168,15 +1321,12 @@ class ReaderActivity : ComponentActivity() {
             setOnClickListener { showJumpDialog() }
         }
         top.addView(tbPage)
-        top.addView(toolButton("放大") { openZoomAtCenter() }, lp(WC, dp(38)).apply { marginStart = dp(6) })
-        top.addView(toolButton("管理") { openPageManager() }, lp(WC, dp(38)).apply { marginStart = dp(6) })
-        top.addView(toolButton("退出", accent = true) { finish() }, lp(WC, dp(38)).apply { marginStart = dp(6) })
         col.addView(top, lp(MP, WC))
         col.addView(View(this), lp(MP, 0, 1f))
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), 0, dp(14), dp(34))
+            setPadding(dp(12), 0, dp(12), dp(22))
         }
         toolBottom = bottom
         val sb = SeekBar(this).apply {
@@ -1206,11 +1356,13 @@ class ReaderActivity : ComponentActivity() {
         seek = sb
         bottom.addView(sb, lp(MP, WC))
 
-        // 自动滚动速度 / 自动翻页间隔（文案与范围随模式切换）
+        // 自动滚动速度 / 自动翻页间隔：做成底栏上方的小浮片，只有开启自动阅读后才显示，不显示时不占位
         val srow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(4))
+            background = roundBg(C.surface, 18, C.line, 1)
+            setPadding(dp(12), dp(2), dp(12), dp(2))
+            visibility = View.GONE
         }
         val lbl = tv("滚动速度", 12f, C.dim)
         speedLbl = lbl
@@ -1252,27 +1404,25 @@ class ReaderActivity : ComponentActivity() {
         speedRow = srow
         speedSeek = ss
         speedVal = sv
-        bottom.addView(srow, lp(MP, WC))
+        bottom.addView(srow, lp(MP, WC).apply { bottomMargin = dp(6) })
 
+        // 底栏四个「图标 + 文字」主操作：跳页 / 显示 / 自动 / 更多
         val btns = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         }
-        val bSettings = toolButton("设置", padH = 4) { showReaderSettings() }
-        val bJump = toolButton("跳页", padH = 4) { showJumpDialog() }
-        val bAuto = toolButton("自动滚动", padH = 4) { toggleAuto() }
-        val bMode = toolButton("", padH = 4) { toggleMode() }
-        val bDir = toolButton("", padH = 4) { toggleDir() }
-        tbMode = bMode
-        tbDir = bDir
-        tbAuto = bAuto
-        // 等宽排列，横向模式下 5 个按钮也不会挤到出屏或换行（退出在顶栏，这里放阅读设置）
-        btns.addView(bSettings, lp(0, dp(46), 1f))
-        btns.addView(bJump, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
-        btns.addView(bAuto, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
-        btns.addView(bMode, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
-        btns.addView(bDir, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
+        val bJump = toolIconButton(R.drawable.ic_list_menu, "跳页", "跳页与书签") { showJumpDialog() }
+        val bDisplay = toolIconButton(R.drawable.ic_tune, "显示", "阅读设置") { showReaderSettings() }
+        val bAuto = toolIconButton(R.drawable.ic_play, "自动", "自动滚动或自动翻页") { toggleAuto() }
+        val bMore = toolIconButton(R.drawable.ic_more, "更多", "切换方向 / 放大 / 页面管理") { showMoreSheet() }
+        btnAuto = bAuto.first
+        tbAutoIcon = bAuto.second
+        tbAuto = bAuto.third
+        btns.addView(bJump.first, lp(0, dp(54), 1f))
+        btns.addView(bDisplay.first, lp(0, dp(54), 1f).apply { marginStart = dp(8) })
+        btns.addView(bAuto.first, lp(0, dp(54), 1f).apply { marginStart = dp(8) })
+        btns.addView(bMore.first, lp(0, dp(54), 1f).apply { marginStart = dp(8) })
         bottom.addView(btns, lp(MP, WC))
         col.addView(bottom, lp(MP, WC))
 
@@ -1280,32 +1430,39 @@ class ReaderActivity : ComponentActivity() {
         toolbar = scrim
         ViewCompat.setOnApplyWindowInsetsListener(scrim) { _, insets ->
             val cut = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
-            top.setPadding(dp(22), dp(24) + cut.top, dp(22), 0)
-            bottom.setPadding(dp(14), 0, dp(14), dp(34) + cut.bottom)
+            top.setPadding(dp(16), dp(20) + cut.top, dp(16), 0)
+            bottom.setPadding(dp(12), 0, dp(12), dp(22) + cut.bottom)
             insets
         }
     }
 
-    private fun toolButton(text: String, accent: Boolean = false, padH: Int = 12, onClick: () -> Unit): TextView {
-        return tv(text, 13f, if (accent) C.onAccent else C.text, true).apply {
+    /** 底栏图标按钮：返回（容器、图标、文字），容器背景用于切换「自动」的选中态 */
+    private fun toolIconButton(
+        icon: Int,
+        label: String,
+        desc: String,
+        onClick: () -> Unit
+    ): Triple<LinearLayout, ImageView, TextView> {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            maxLines = 1
-            setPadding(dp(padH), 0, dp(padH), 0)
-            background = if (accent) rippleRoundBg(C.accent, 12, null, 1, 0x33000000)
-            else rippleRoundBg(C.surfaceHi, 12, C.line, 1)
+            background = rippleRoundBg(C.surface, 14, C.line, 1, 0x1FFFFFFF)
+            contentDescription = desc
             setOnClickListener { onClick() }
         }
+        val iv = ImageView(this).apply {
+            setImageResource(icon)
+            imageTintList = ColorStateList.valueOf(C.text)
+        }
+        box.addView(iv, lp(dp(21), dp(21)))
+        val lt = tv(label, 10.5f, C.text, true)
+        box.addView(lt, lp(WC, WC).apply { topMargin = dp(5) })
+        return Triple(box, iv, lt)
     }
 
     private fun updateToolbar() {
         tbTitle?.text = book?.title ?: ""
         updatePageLabel()
-        val vertical = mode == MODE_VERTICAL
-        tbMode?.text = if (vertical) "切为横向" else "切为纵向"
-        tbDir?.text = if (rtl) "从右往左" else "从左往右"
-        tbDir?.visibility = if (vertical) View.GONE else View.VISIBLE
-        tbAuto?.visibility = View.VISIBLE
-        speedRow?.visibility = View.VISIBLE
         updateAutoUi()
         updateSpeedRow()
         seek?.max = (pages.size - 1).coerceAtLeast(0)

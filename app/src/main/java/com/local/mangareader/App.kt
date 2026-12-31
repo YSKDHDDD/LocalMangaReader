@@ -86,6 +86,24 @@ class App : Application() {
         set(value) {
             sp.edit().putBoolean("tap_zones", value).apply()
         }
+
+    /** 音量键翻页：音量上键上一页、下键下一页（纵向时滚动一屏）；默认关闭 */
+    var volumePaging: Boolean
+        get() = sp.getBoolean("volume_paging", false)
+        set(value) {
+            sp.edit().putBoolean("volume_paging", value).apply()
+        }
+
+    /** 最近搜索关键词，最新的在前，最多 6 条（用换行分隔保存） */
+    var searchHistory: List<String>
+        get() = sp.getString("search_history", "").orEmpty().split('\n').filter { it.isNotBlank() }
+        set(value) {
+            val clean = value.map { it.replace('\n', ' ').replace('\r', ' ').trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(6)
+            sp.edit().putString("search_history", clean.joinToString("\n")).apply()
+        }
 }
 
 val Context.app: App

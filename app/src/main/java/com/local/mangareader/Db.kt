@@ -314,6 +314,95 @@ class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 4) {
         writableDatabase.delete("bookmarks", "book_id=? AND page=?", arrayOf(bookId.toString(), page.toString()))
     }
 
+    /** 全部书的书签（book_id → 页码列表，升序），用于「最近」页的书签汇总 */
+    fun allBookmarks(): Map<Long, List<Int>> {
+        val out = HashMap<Long, ArrayList<Int>>()
+        readableDatabase.rawQuery("SELECT book_id, page FROM bookmarks ORDER BY book_id, page", null).use { c ->
+            while (c.moveToNext()) out.getOrPut(c.getLong(0)) { ArrayList() }.add(c.getInt(1))
+        }
+        return out
+    }
+
+    /** 用给定页码集合整体替换一本书的书签（备份导入用） */
+    fun setBookmarks(bookId: Long, pages: Collection<Int>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("bookmarks", "book_id=?", arrayOf(bookId.toString()))
+            for (p in pages.distinct()) {
+                db.execSQL(
+                    "INSERT OR IGNORE INTO bookmarks(book_id, page, created_at) VALUES(?,?,?)",
+                    arrayOf<Any>(bookId, p, System.currentTimeMillis())
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** 备份导入：恢复一本书的进度、方向、置顶与翻页方向（不动页面列表） */
+    fun restoreProgress(
+        bookId: Long,
+        mode: Int,
+        modeManual: Boolean,
+        progressPage: Int,
+        progressOffset: Float,
+        lastReadAt: Long,
+        rtl: Boolean,
+        pinned: Boolean
+    ) {
+        writableDatabase.execSQL(
+            "UPDATE books SET mode=?, mode_manual=?, progress_page=?, progress_offset=?, last_read_at=?, rtl=?, pinned=? WHERE id=?",
+            arrayOf<Any>(
+                mode, if (modeManual) 1 else 0, progressPage, progressOffset, lastReadAt,
+                if (rtl) 1 else 0, if (pinned) 1 else 0, bookId
+            )
+        )
+    }
+
+    /**
+     * 撤销「移出书库」：按原来的记录把一本书连同页面、分类、书签一起写回数据库。
+     * 原 id 仍空闲时沿用原 id，否则由数据库分配新 id；返回写入后的 id。
+     */
+    fun restoreBook(book: Book, pages: List<PageEntry>, cats: Set<Long>, marks: List<Int>): Long {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val taken = db.rawQuery("SELECT 1 FROM books WHERE id=?", arrayOf(book.id.toString())).use { it.moveToFirst() }
+            val cv = ContentValues().apply {
+                if (!taken) put("id", book.id)
+                put("title", book.title)
+                put("tree_uri", book.treeUri)
+                put("doc_id", book.docId)
+                put("mode", book.mode)
+                put("mode_manual", if (book.modeManual) 1 else 0)
+                put("page_count", book.pageCount)
+                put("progress_page", book.progressPage)
+                put("progress_offset", book.progressOffset)
+                put("last_read_at", book.lastReadAt)
+                put("created_at", System.currentTimeMillis())
+                put("rtl", if (book.rtl) 1 else 0)
+                put("pinned", if (book.pinned) 1 else 0)
+            }
+            val id = db.insertOrThrow("books", null, cv)
+            insertPages(db, id, pages.map { it.docId }, pages.filter { it.hidden }.map { it.docId }.toSet())
+            for (c in cats) {
+                db.execSQL("INSERT OR IGNORE INTO book_categories(book_id, category_id) VALUES(?,?)", arrayOf<Any>(id, c))
+            }
+            for (p in marks) {
+                db.execSQL(
+                    "INSERT OR IGNORE INTO bookmarks(book_id, page, created_at) VALUES(?,?,?)",
+                    arrayOf<Any>(id, p, System.currentTimeMillis())
+                )
+            }
+            db.setTransactionSuccessful()
+            return id
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun updateProgress(id: Long, page: Int, offset: Float) {
         val cv = ContentValues().apply {
             put("progress_page", page)

@@ -51,6 +51,41 @@ class App : Application() {
         set(value) {
             sp.edit().putBoolean("library_grid", value).apply()
         }
+
+    /** 阅读器亮度：0 = 跟随系统，1~100 = 屏幕亮度的百分比（只影响阅读器这一个窗口） */
+    var readerBrightness: Int
+        get() = sp.getInt("reader_brightness", 0).coerceIn(0, 100)
+        set(value) {
+            sp.edit().putInt("reader_brightness", value.coerceIn(0, 100)).apply()
+        }
+
+    /** 阅读器背景色：0 纯黑、1 深灰、2 护眼米色 */
+    var readerBg: Int
+        get() = sp.getInt("reader_bg", 0).coerceIn(0, 2)
+        set(value) {
+            sp.edit().putInt("reader_bg", value.coerceIn(0, 2)).apply()
+        }
+
+    /** 阅读时屏幕方向：0 自动、1 锁定竖屏、2 锁定横屏 */
+    var readerLock: Int
+        get() = sp.getInt("reader_lock", 0).coerceIn(0, 2)
+        set(value) {
+            sp.edit().putInt("reader_lock", value.coerceIn(0, 2)).apply()
+        }
+
+    /** 横向整页翻页效果：false 滑动、true 淡入淡出 */
+    var readerPageFade: Boolean
+        get() = sp.getBoolean("reader_page_fade", false)
+        set(value) {
+            sp.edit().putBoolean("reader_page_fade", value).apply()
+        }
+
+    /** 点击左右两侧分区翻页；默认关闭，保留双击呼出菜单的防误触方式 */
+    var tapZones: Boolean
+        get() = sp.getBoolean("tap_zones", false)
+        set(value) {
+            sp.edit().putBoolean("tap_zones", value).apply()
+        }
 }
 
 val Context.app: App

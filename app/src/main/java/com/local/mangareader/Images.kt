@@ -151,6 +151,19 @@ object Covers {
     }
     private val main = Handler(Looper.getMainLooper())
 
+    /** 当前缓存的封面张数与占用内存（字节） */
+    fun stats(): Pair<Int, Long> {
+        val snap = cache.snapshot()
+        var bytes = 0L
+        for (b in snap.values) bytes += b.byteCount
+        return Pair(snap.size, bytes)
+    }
+
+    /** 清空内存封面缓存；下次显示时按需重新解码 */
+    fun clear() {
+        cache.evictAll()
+    }
+
     /** maxBytes 是解码后的位图内存上限：宫格封面显示更大，可传更大的上限换取清晰度 */
     fun load(ctx: Context, iv: ImageView, uri: Uri, reqW: Int, maxBytes: Int = 1_500_000) {
         iv.tag = uri

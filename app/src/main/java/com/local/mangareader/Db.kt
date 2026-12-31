@@ -21,7 +21,8 @@ data class Book(
     val progressOffset: Float,
     val lastReadAt: Long,
     val rtl: Boolean,
-    val coverDoc: String?
+    val coverDoc: String?,
+    val pinned: Boolean = false
 )
 
 data class Category(val id: Long, val name: String)
@@ -29,7 +30,7 @@ data class Category(val id: Long, val name: String)
 /** 一页的存储状态：hidden=true 表示用户已把它从本书移除（文件本身不删，可恢复） */
 data class PageEntry(val docId: String, val hidden: Boolean)
 
-class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
+class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -45,7 +46,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
                 progress_offset REAL NOT NULL DEFAULT 0,
                 last_read_at INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL DEFAULT 0,
-                rtl INTEGER NOT NULL DEFAULT 1)"""
+                rtl INTEGER NOT NULL DEFAULT 1,
+                pinned INTEGER NOT NULL DEFAULT 0)"""
         )
         db.execSQL(
             "CREATE TABLE pages(book_id INTEGER NOT NULL, idx INTEGER NOT NULL, doc_id TEXT NOT NULL, " +
@@ -53,6 +55,14 @@ class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
         )
         db.execSQL("CREATE INDEX idx_books_tree ON books(tree_uri, doc_id)")
         createCategoryTables(db)
+        createBookmarkTable(db)
+    }
+
+    private fun createBookmarkTable(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS bookmarks(id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                "book_id INTEGER NOT NULL, page INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE(book_id, page))"
+        )
     }
 
     private fun createCategoryTables(db: SQLiteDatabase) {
@@ -67,11 +77,16 @@ class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
             // 旧库的 pages 没有 hidden 列：补上后默认全部可见
             runCatching { db.execSQL("ALTER TABLE pages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0") }
         }
+        if (oldVersion < 4) {
+            // 旧库的 books 没有 pinned 列：补上后默认不置顶；书签表按需新建
+            runCatching { db.execSQL("ALTER TABLE books ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0") }
+            createBookmarkTable(db)
+        }
     }
 
     private val cols =
         "id,title,tree_uri,doc_id,mode,mode_manual,page_count,progress_page,progress_offset,last_read_at,rtl," +
-            "(SELECT doc_id FROM pages WHERE pages.book_id = books.id AND hidden=0 ORDER BY idx LIMIT 1)"
+            "(SELECT doc_id FROM pages WHERE pages.book_id = books.id AND hidden=0 ORDER BY idx LIMIT 1),pinned"
 
     private fun read(c: Cursor) = Book(
         id = c.getLong(0),
@@ -85,7 +100,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
         progressOffset = c.getFloat(8),
         lastReadAt = c.getLong(9),
         rtl = c.getInt(10) == 1,
-        coverDoc = if (c.isNull(11)) null else c.getString(11)
+        coverDoc = if (c.isNull(11)) null else c.getString(11),
+        pinned = c.getInt(12) == 1
     )
 
     fun listBooks(): List<Book> {
@@ -204,6 +220,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
             db.update("books", cv, "id=?", arrayOf(id.toString()))
             db.delete("pages", "book_id=?", arrayOf(id.toString()))
             insertPages(db, id, pages, keepHidden)
+            // 页数变少时，超出现有页数范围的书签一并清掉
+            db.delete("bookmarks", "book_id=? AND page>=?", arrayOf(id.toString(), visible.toString()))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -256,6 +274,46 @@ class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
         writableDatabase.execSQL("UPDATE books SET rtl=? WHERE id=?", arrayOf<Any>(if (rtl) 1 else 0, id))
     }
 
+    fun setPinned(id: Long, pinned: Boolean) {
+        writableDatabase.execSQL("UPDATE books SET pinned=? WHERE id=?", arrayOf<Any>(if (pinned) 1 else 0, id))
+    }
+
+    // ---------- 书签 ----------
+
+    /** 本书所有已标记的页码（从 0 开始），按页码升序 */
+    fun bookmarks(bookId: Long): List<Int> {
+        val out = ArrayList<Int>()
+        readableDatabase.rawQuery(
+            "SELECT page FROM bookmarks WHERE book_id=? ORDER BY page",
+            arrayOf(bookId.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(c.getInt(0))
+        }
+        return out
+    }
+
+    /** 切换书签：已存在则删除，不存在则添加；返回操作后该页是否带书签 */
+    fun toggleBookmark(bookId: Long, page: Int): Boolean {
+        val db = writableDatabase
+        val exists = db.rawQuery(
+            "SELECT 1 FROM bookmarks WHERE book_id=? AND page=? LIMIT 1",
+            arrayOf(bookId.toString(), page.toString())
+        ).use { c -> c.moveToFirst() }
+        if (exists) {
+            db.delete("bookmarks", "book_id=? AND page=?", arrayOf(bookId.toString(), page.toString()))
+            return false
+        }
+        db.execSQL(
+            "INSERT OR IGNORE INTO bookmarks(book_id, page, created_at) VALUES(?,?,?)",
+            arrayOf<Any>(bookId, page, System.currentTimeMillis())
+        )
+        return true
+    }
+
+    fun removeBookmark(bookId: Long, page: Int) {
+        writableDatabase.delete("bookmarks", "book_id=? AND page=?", arrayOf(bookId.toString(), page.toString()))
+    }
+
     fun updateProgress(id: Long, page: Int, offset: Float) {
         val cv = ContentValues().apply {
             put("progress_page", page)
@@ -270,6 +328,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "library.db", null, 3) {
         db.beginTransaction()
         try {
             db.delete("book_categories", "book_id=?", arrayOf(id.toString()))
+            db.delete("bookmarks", "book_id=?", arrayOf(id.toString()))
             db.delete("pages", "book_id=?", arrayOf(id.toString()))
             db.delete("books", "id=?", arrayOf(id.toString()))
             db.setTransactionSuccessful()

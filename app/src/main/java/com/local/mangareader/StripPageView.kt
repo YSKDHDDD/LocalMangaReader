@@ -477,7 +477,8 @@ class StripPageView(context: Context) : View(context) {
 
 class StripAdapter(
     private val treeUri: String,
-    private val pages: List<String>
+    private val pages: List<String>,
+    private val bg: () -> Int
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     class PageVH(val v: StripPageView) : RecyclerView.ViewHolder(v)
@@ -492,6 +493,7 @@ class StripAdapter(
         return if (viewType == 0) {
             val v = StripPageView(c)
             v.layoutParams = RecyclerView.LayoutParams(MP, WC)
+            v.setBackgroundColor(bg())
             PageVH(v)
         } else {
             val t: TextView = c.tv("已读完 · 双击屏幕呼出菜单", 13f, C.dim).apply {
@@ -505,6 +507,7 @@ class StripAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         if (holder is PageVH) {
+            holder.v.setBackgroundColor(bg())
             holder.v.bind(Pages.uri(treeUri, pages[position]), position + 1)
         }
     }

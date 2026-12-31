@@ -30,6 +30,22 @@ object C {
     val danger = 0xFFEF7070.toInt()
 }
 
+/** 阅读器背景色：纯黑 / 深灰 / 护眼米色；页面留白、放大层、工具栏下方都跟着变 */
+object ReaderBackdrop {
+    private val colors = intArrayOf(0xFF000000.toInt(), 0xFF1C1F24.toInt(), 0xFFEFE6D2.toInt())
+    val names = arrayOf("纯黑", "深灰", "护眼")
+
+    fun colorOf(idx: Int): Int = colors[idx.coerceIn(0, colors.lastIndex)]
+}
+
+/** 把字节数格式化成合适的单位，用于设置里的存储占用 */
+fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb)
+    return String.format(Locale.US, "%.2f MB", kb / 1024.0)
+}
+
 const val MP = ViewGroup.LayoutParams.MATCH_PARENT
 const val WC = ViewGroup.LayoutParams.WRAP_CONTENT
 

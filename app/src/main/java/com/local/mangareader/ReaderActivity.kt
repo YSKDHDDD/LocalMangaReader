@@ -2,10 +2,13 @@ package com.local.mangareader
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +23,7 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -39,6 +43,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 class ReaderActivity : ComponentActivity() {
 
@@ -51,6 +56,10 @@ class ReaderActivity : ComponentActivity() {
     private var currentPage = 0
     private var currentOffset = 0f
     private var prepared = false
+    /** 当前阅读背景色（由阅读设置里的「背景色」决定） */
+    private var backdrop = Color.BLACK
+    /** 本书已加书签的页码（从 0 开始） */
+    private var bookmarks: List<Int> = emptyList()
 
     private lateinit var root: FrameLayout
     private var reader: View? = null
@@ -97,6 +106,21 @@ class ReaderActivity : ComponentActivity() {
                 handleDoubleTap()
                 return true
             }
+
+            /** 可选的分区点击：左 1/3 上一页、右 1/3 下一页、中间显隐菜单；默认关闭，避免误触 */
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (!prepared || zoomLayer != null || !app.tapZones) return false
+                // 工具条可见时交给它自己的遮罩处理（点空白处收起），不翻页
+                if (toolbar?.visibility == View.VISIBLE) return false
+                val w = root.width
+                if (w <= 0) return false
+                when {
+                    e.x < w / 3f -> stepPage(-1)
+                    e.x > w * 2f / 3f -> stepPage(1)
+                    else -> showToolbar()
+                }
+                return true
+            }
         })
     }
 
@@ -112,8 +136,11 @@ class ReaderActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         bookId = intent.getLongExtra("book", 0L)
+        backdrop = ReaderBackdrop.colorOf(app.readerBg)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (app.privacyMode) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        applyReaderBrightness()
+        applyReaderOrientation()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
@@ -123,7 +150,7 @@ class ReaderActivity : ComponentActivity() {
         hideSystemBars()
 
         val pr = PinchRoot(this)
-        pr.setBackgroundColor(Color.BLACK)
+        pr.setBackgroundColor(backdrop)
         pr.pinchEnabled = { prepared && zoomLayer == null }
         pr.onPinch = { ratio, fx, fy -> onPinchZoom(ratio, fx, fy) }
         root = pr
@@ -140,7 +167,7 @@ class ReaderActivity : ComponentActivity() {
         root.addView(indicator, FrameLayout.LayoutParams(0, dp(3), Gravity.BOTTOM))
 
         // 首次进入时短暂提示操作方式，几秒后自动消失，不拦截触摸
-        hint = tv("双击屏幕呼出菜单 · 双指张开可放大 · 返回两次退出阅读", 13f, C.text).apply {
+        hint = tv(hintText(), 13f, C.text).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(9), dp(16), dp(9))
             background = roundBg(0xCC000000.toInt(), 18)
@@ -175,6 +202,7 @@ class ReaderActivity : ComponentActivity() {
                 finish()
                 return@launch
             }
+            bookmarks = withContext(Dispatchers.IO) { app.db.bookmarks(bookId) }.filter { it in p.indices }
             // 文件夹授权失效（或文件已被移动）时给出明确提示，避免只看到黑屏
             val readable = withContext(Dispatchers.IO) {
                 p.take(3).any { readBounds(this@ReaderActivity, Pages.uri(b.treeUri, it)) != null }
@@ -227,6 +255,72 @@ class ReaderActivity : ComponentActivity() {
         if (toolbar?.visibility == View.VISIBLE) hideToolbar() else showToolbar()
     }
 
+    private fun hintText(): String =
+        if (app.tapZones) "点击两侧翻页，中间呼出菜单 · 双指放大 · 返回两次退出阅读"
+        else "双击屏幕呼出菜单 · 双指张开可放大 · 返回两次退出阅读"
+
+    // ---------- 阅读设置：亮度 / 方向 / 背景色 / 翻页效果 ----------
+
+    /** 只调整阅读器窗口的亮度（不影响系统亮度，退出即恢复） */
+    private fun applyReaderBrightness() {
+        val v = app.readerBrightness
+        window.attributes = window.attributes.apply {
+            screenBrightness = if (v <= 0) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            else (v / 100f).coerceIn(0.01f, 1f)
+        }
+    }
+
+    private fun applyReaderOrientation() {
+        requestedOrientation = when (app.readerLock) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    /** 立即把当前背景色应用到根容器、当前阅读视图与已绑定的页面 */
+    private fun applyReaderBackdrop() {
+        backdrop = ReaderBackdrop.colorOf(app.readerBg)
+        root.setBackgroundColor(backdrop)
+        when (val r = reader) {
+            is ViewPager2 -> {
+                r.setBackgroundColor(backdrop)
+                (r.getChildAt(0) as? View)?.setBackgroundColor(backdrop)
+                r.adapter?.notifyDataSetChanged()
+            }
+            is RecyclerView -> {
+                r.setBackgroundColor(backdrop)
+                r.adapter?.notifyDataSetChanged()
+            }
+        }
+        zoomLayer?.setBackgroundColor(backdrop)
+        zoomView?.setBackgroundColor(backdrop)
+    }
+
+    /** 横向整页翻页效果：滑动（默认）或滑动叠加淡入淡出 */
+    private fun applyPageTransformer(vp: ViewPager2) {
+        if (!app.readerPageFade) {
+            vp.setPageTransformer(null)
+            return
+        }
+        vp.setPageTransformer { page, position ->
+            val p = abs(position).coerceIn(0f, 1f)
+            page.alpha = 1f - p * 0.85f
+        }
+    }
+
+    /** 分区点击翻页：横向翻一页（带动画），纵向滚动一屏 */
+    private fun stepPage(delta: Int) {
+        if (!prepared || pages.isEmpty()) return
+        when (val r = reader) {
+            is ViewPager2 -> {
+                val target = (currentPage + delta).coerceIn(0, pages.lastIndex)
+                if (target != currentPage) r.setCurrentItem(target, true)
+            }
+            is RecyclerView -> r.smoothScrollBy(0, delta * r.height)
+        }
+    }
+
     // ---------- 阅读器 ----------
 
     private fun openMode(m: Int, page: Int, offset: Float) {
@@ -240,10 +334,12 @@ class ReaderActivity : ComponentActivity() {
         val u = treeUri ?: return
         val vp = ViewPager2(this)
         vp.layoutParams = FrameLayout.LayoutParams(MP, MP)
-        vp.adapter = PagerAdapter(u, pages)
+        vp.setBackgroundColor(backdrop)
+        vp.adapter = PagerAdapter(u, pages) { backdrop }
         vp.offscreenPageLimit = 1
         vp.overScrollMode = View.OVER_SCROLL_NEVER
         vp.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        applyPageTransformer(vp)
         vp.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 if (reader === vp && mode == MODE_HORIZONTAL) onProgress(position, 0f)
@@ -261,12 +357,12 @@ class ReaderActivity : ComponentActivity() {
         rv.layoutParams = FrameLayout.LayoutParams(MP, MP)
         val lm = LinearLayoutManager(this)
         rv.layoutManager = lm
-        rv.adapter = StripAdapter(u, pages)
+        rv.adapter = StripAdapter(u, pages) { backdrop }
         rv.itemAnimator = null
         rv.setHasFixedSize(false)
         rv.overScrollMode = View.OVER_SCROLL_NEVER
         rv.setItemViewCacheSize(3)
-        rv.setBackgroundColor(Color.BLACK)
+        rv.setBackgroundColor(backdrop)
         rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
                 if (reader === rv) readVerticalProgress(rv)
@@ -388,7 +484,18 @@ class ReaderActivity : ComponentActivity() {
         ).show()
     }
 
-    // ---------- 快速跳页 ----------
+    // ---------- 快速跳页 / 书签 ----------
+
+    /** 重新读取本书书签（页面管理后页码可能变化，越界的丢掉） */
+    private fun refreshBookmarks(then: (() -> Unit)? = null) {
+        if (pages.isEmpty()) return
+        lifecycleScope.launch {
+            val bm = withContext(Dispatchers.IO) { app.db.bookmarks(bookId) }
+            bookmarks = bm.filter { it in pages.indices }
+            updatePageLabel()
+            then?.invoke()
+        }
+    }
 
     private fun showJumpDialog() {
         if (pages.isEmpty()) return
@@ -411,29 +518,119 @@ class ReaderActivity : ComponentActivity() {
         }
         box.addView(tv("输入页码（1 ~ $total），当前第 ${currentPage + 1} 页", 13f, C.dim))
         box.addView(ed, lp(MP, WC).apply { topMargin = dp(10) })
-        val d = AlertDialog.Builder(this, R.style.AppDialog)
-            .setTitle("快速跳页")
+
+        // 书签区：当前页加/移除书签，下面是已标书签的页码列表（点行跳转，点「移除」删除）
+        val markHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(16), 0, 0)
+        }
+        val markTitle = tv("", 14.5f, C.text, true)
+        markHead.addView(markTitle, lp(0, WC, 1f))
+        val markBtn = tv("", 13f, C.accent, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rippleRoundBg(0x26F2B450, 13, C.accent, 1, 0x40F2B450)
+        }
+        markHead.addView(markBtn, lp(WC, WC))
+        box.addView(markHead, lp(MP, WC))
+        val marks = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val marksScroll = ScrollView(this).apply {
+            addView(marks)
+            visibility = View.GONE
+        }
+        box.addView(marksScroll, lp(MP, WC).apply { topMargin = dp(8) })
+        val emptyMark = tv("还没有书签。翻到想记住的页，点右上角「本页加书签」，之后从这里可以直接跳回。", 12.5f, C.dim).apply {
+            setLineSpacing(0f, 1.35f)
+            setPadding(0, dp(8), 0, 0)
+        }
+        box.addView(emptyMark, lp(MP, WC))
+
+        var dialog: AlertDialog? = null
+        fun jumpToPage(page: Int) {
+            dialog?.dismiss()
+            hideToolbar()
+            jumpTo(page)
+            Toast.makeText(this@ReaderActivity, "已跳到第 ${page + 1} 页", Toast.LENGTH_SHORT).show()
+            scheduleHide()
+        }
+        fun rebuildMarks() {
+            val here = currentPage in bookmarks
+            markTitle.text = "书签 ${bookmarks.size} 个"
+            markBtn.text = if (here) "移除第 ${currentPage + 1} 页书签" else "本页加书签"
+            markBtn.setOnClickListener {
+                val page = currentPage
+                val was = page in bookmarks
+                // 先更新界面再落库，点击立刻有反馈
+                bookmarks = if (was) bookmarks - page else (bookmarks + page).sorted()
+                rebuildMarks()
+                updatePageLabel()
+                lifecycleScope.launch {
+                    val added = withContext(Dispatchers.IO) { app.db.toggleBookmark(bookId, page) }
+                    val fresh = withContext(Dispatchers.IO) { app.db.bookmarks(bookId) }
+                    bookmarks = fresh.filter { it in pages.indices }
+                    updatePageLabel()
+                    if (dialog?.isShowing == true) rebuildMarks()
+                    Toast.makeText(
+                        this@ReaderActivity,
+                        if (added) "已为第 ${page + 1} 页加书签" else "已移除第 ${page + 1} 页书签",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            marks.removeAllViews()
+            marksScroll.visibility = if (bookmarks.isEmpty()) View.GONE else View.VISIBLE
+            emptyMark.visibility = if (bookmarks.isEmpty()) View.VISIBLE else View.GONE
+            marksScroll.layoutParams = lp(MP, (dp(46) * bookmarks.size).coerceAtMost(dp(170))).apply { topMargin = dp(8) }
+            for (p in bookmarks) {
+                val row = LinearLayout(this@ReaderActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), 0, dp(6), 0)
+                    background = rippleRoundBg(C.surfaceHi, 11, null, 1, 0x1FFFFFFF)
+                    setOnClickListener { jumpToPage(p) }
+                }
+                row.addView(tv("第 ${p + 1} 页", 14.5f, C.text, true), lp(0, WC, 1f))
+                row.addView(tv("移除", 12.5f, C.danger, true).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    background = rippleRoundBg(0x00000000, 9, C.accent, 1, 0x26FFFFFF)
+                    setOnClickListener {
+                        bookmarks = bookmarks - p
+                        rebuildMarks()
+                        updatePageLabel()
+                        lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { app.db.removeBookmark(bookId, p) }
+                            refreshBookmarks { if (dialog?.isShowing == true) rebuildMarks() }
+                            Toast.makeText(this@ReaderActivity, "已移除第 ${p + 1} 页书签", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }, lp(WC, dp(34)))
+                marks.addView(row, lp(MP, dp(42)).apply { bottomMargin = dp(4) })
+            }
+        }
+
+        val dlg = AlertDialog.Builder(this, R.style.AppDialog)
+            .setTitle("跳页 / 书签")
             .setView(box)
             .setNegativeButton("取消", null)
             .setPositiveButton("跳转", null)
             .create()
-        d.show()
-        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(C.accent)
-        d.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(C.dim)
-        d.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+        dialog = dlg
+        rebuildMarks()
+        dlg.show()
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(C.accent)
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(C.dim)
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
             val n = ed.text.toString().trim().toIntOrNull()
             if (n == null || n < 1 || n > total) {
                 Toast.makeText(this, "请输入 1 到 $total 之间的页码", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            d.dismiss()
-            hideToolbar()
-            jumpTo(n - 1)
-            Toast.makeText(this, "已跳到第 $n 页", Toast.LENGTH_SHORT).show()
-            scheduleHide()
+            jumpToPage(n - 1)
         }
-        ed.requestFocus()
-        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        // 不自动弹键盘：书签列表要能一眼看到；点输入框再输入页码
+        dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
     // ---------- 页面管理 ----------
@@ -465,6 +662,7 @@ class ReaderActivity : ComponentActivity() {
             if (!prepared) return@launch
             stopAuto()
             pages = np
+            bookmarks = withContext(Dispatchers.IO) { app.db.bookmarks(bookId) }.filter { it in np.indices }
             val found = if (anchor != null) np.indexOf(anchor) else -1
             if (found >= 0) {
                 currentPage = found
@@ -660,13 +858,14 @@ class ReaderActivity : ComponentActivity() {
         hideHint()
         val layer = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(MP, MP)
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(backdrop)
             isClickable = true
             // 拦截点击，避免穿透到下面的阅读器
             setOnClickListener { }
         }
         val zv = ZoomView(this).apply {
             layoutParams = FrameLayout.LayoutParams(MP, MP)
+            setBackgroundColor(backdrop)
             onDismiss = { closeZoom() }
         }
         layer.addView(zv)
@@ -755,7 +954,8 @@ class ReaderActivity : ComponentActivity() {
     }
 
     private fun updatePageLabel() {
-        tbPage?.text = "${currentPage + 1} / ${pages.size}"
+        val star = if (currentPage in bookmarks) " ★" else ""
+        tbPage?.text = "${currentPage + 1} / ${pages.size}$star"
     }
 
     private fun updateIndicator() {
@@ -779,6 +979,160 @@ class ReaderActivity : ComponentActivity() {
         hideIndicatorJob = lifecycleScope.launch {
             delay(900)
             ind.animate().alpha(0f).setDuration(240).start()
+        }
+    }
+
+    // ---------- 阅读设置面板 ----------
+
+    private fun showReaderSettings() {
+        hideBarJob?.cancel()
+        val d = Dialog(this, R.style.AppBottomSheet)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(0xFF1B1E25.toInt())
+                cornerRadii = floatArrayOf(dpF(24), dpF(24), dpF(24), dpF(24), 0f, 0f, 0f, 0f)
+            }
+            setPadding(dp(20), dp(10), dp(20), dp(16))
+        }
+        sheet.addView(View(this).apply { background = roundBg(0xFF3A3F4A.toInt(), 2) }, lp(dp(38), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+        sheet.addView(tv("阅读设置", 18f, C.text, true).apply { setPadding(0, dp(14), 0, 0) })
+
+        // 亮度：只调整阅读器窗口，退出阅读自动恢复系统亮度
+        val brightVal = tv("", 12.5f, C.accent, true)
+        val brightHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(16), 0, 0)
+        }
+        brightHead.addView(tv("亮度", 14.5f, C.text, true), lp(0, WC, 1f))
+        brightHead.addView(brightVal)
+        sheet.addView(brightHead, lp(MP, WC))
+        val bSeek = SeekBar(this).apply {
+            max = 100
+            progress = app.readerBrightness
+            splitTrack = false
+            progressTintList = ColorStateList.valueOf(C.accent)
+            thumbTintList = ColorStateList.valueOf(C.accent)
+            progressBackgroundTintList = ColorStateList.valueOf(0x40FFFFFF)
+        }
+        fun paintBright() {
+            val v = app.readerBrightness
+            brightVal.text = if (v <= 0) "跟随系统" else "$v%"
+        }
+        bSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar, value: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                app.readerBrightness = value
+                paintBright()
+                applyReaderBrightness()
+            }
+
+            override fun onStartTrackingTouch(s: SeekBar) {}
+            override fun onStopTrackingTouch(s: SeekBar) {}
+        })
+        paintBright()
+        sheet.addView(bSeek, lp(MP, WC))
+
+        fun sectionLabel(text: String): TextView = tv(text, 12.5f, C.dim, true).apply {
+            setPadding(dp(2), dp(16), 0, dp(8))
+        }
+
+        // 分段选择条：统一外观，选中项用强调色填充
+        fun segBox(names: Array<String>, current: Int, onPick: (Int) -> Unit): LinearLayout {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = roundBg(C.surfaceHi, 12)
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+            }
+            var cur = current
+            val btns = ArrayList<TextView>()
+            fun paint() {
+                btns.forEachIndexed { i, t ->
+                    t.background = if (i == cur) roundBg(C.accent, 9) else null
+                    t.setTextColor(if (i == cur) C.onAccent else C.dim)
+                }
+            }
+            names.forEachIndexed { i, name ->
+                val b = tv(name, 13.5f, C.dim, true).apply {
+                    gravity = Gravity.CENTER
+                    setOnClickListener {
+                        cur = i
+                        paint()
+                        onPick(i)
+                    }
+                }
+                btns.add(b)
+                box.addView(b, lp(0, dp(40), 1f))
+            }
+            paint()
+            return box
+        }
+
+        // 背景色
+        sheet.addView(sectionLabel("背景色"), lp(MP, WC))
+        sheet.addView(segBox(ReaderBackdrop.names, app.readerBg) { i ->
+            app.readerBg = i
+            applyReaderBackdrop()
+        }, lp(MP, WC))
+
+        // 屏幕方向
+        sheet.addView(sectionLabel("屏幕方向"), lp(MP, WC))
+        sheet.addView(segBox(arrayOf("自动", "竖屏", "横屏"), app.readerLock) { i ->
+            app.readerLock = i
+            applyReaderOrientation()
+        }, lp(MP, WC))
+
+        // 翻页效果（横向整页）
+        sheet.addView(sectionLabel("翻页效果（仅横向整页）"), lp(MP, WC))
+        sheet.addView(segBox(arrayOf("滑动", "淡入"), if (app.readerPageFade) 1 else 0) { i ->
+            app.readerPageFade = i == 1
+            (reader as? ViewPager2)?.let { applyPageTransformer(it) }
+        }, lp(MP, WC))
+
+        // 点击分区翻页
+        val tapRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(18), 0, dp(4))
+        }
+        val tapTexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tapTexts.addView(tv("点击分区翻页", 14.5f, C.text, true))
+        tapTexts.addView(
+            tv("左 1/3 上一页、右 1/3 下一页、中间呼出菜单。关闭时仍是双击呼出菜单。", 12f, C.dim).apply {
+                setLineSpacing(0f, 1.35f)
+                setPadding(0, dp(6), dp(12), 0)
+            }
+        )
+        tapRow.addView(tapTexts, lp(0, WC, 1f))
+        val tapSw = PillSwitch(this).apply {
+            setChecked(app.tapZones, false)
+            onCheckedChange = { v -> app.tapZones = v }
+        }
+        tapRow.addView(tapSw, lp(dp(48), dp(28)).apply { marginStart = dp(8) })
+        sheet.addView(tapRow, lp(MP, WC))
+
+        ViewCompat.setOnApplyWindowInsetsListener(sheet) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(dp(20), dp(10), dp(20), dp(16) + bars.bottom)
+            insets
+        }
+        // 横屏或小屏时内容可能高于屏幕，放进滚动容器里保证最下面的开关也能滑到
+        val scroll = ScrollView(this).apply { addView(sheet) }
+        d.setContentView(scroll)
+        d.setOnDismissListener { scheduleHide() }
+        d.show()
+        // 阅读器本身是全屏沉浸的，设置面板窗口也铺到屏幕底并隐藏系统栏，避免底部留出一条黑带
+        d.window?.let { w ->
+            WindowCompat.setDecorFitsSystemWindows(w, false)
+            val ctrl = WindowCompat.getInsetsController(w, w.decorView)
+            ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ctrl.hide(WindowInsetsCompat.Type.systemBars())
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            w.setGravity(Gravity.BOTTOM)
         }
     }
 
@@ -905,7 +1259,7 @@ class ReaderActivity : ComponentActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         }
-        val bBack = toolButton("返回书库", accent = true, padH = 4) { finish() }
+        val bSettings = toolButton("设置", padH = 4) { showReaderSettings() }
         val bJump = toolButton("跳页", padH = 4) { showJumpDialog() }
         val bAuto = toolButton("自动滚动", padH = 4) { toggleAuto() }
         val bMode = toolButton("", padH = 4) { toggleMode() }
@@ -913,8 +1267,8 @@ class ReaderActivity : ComponentActivity() {
         tbMode = bMode
         tbDir = bDir
         tbAuto = bAuto
-        // 等宽排列，横向模式下 5 个按钮也不会挤到出屏或换行
-        btns.addView(bBack, lp(0, dp(46), 1f))
+        // 等宽排列，横向模式下 5 个按钮也不会挤到出屏或换行（退出在顶栏，这里放阅读设置）
+        btns.addView(bSettings, lp(0, dp(46), 1f))
         btns.addView(bJump, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
         btns.addView(bAuto, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
         btns.addView(bMode, lp(0, dp(46), 1f).apply { marginStart = dp(6) })

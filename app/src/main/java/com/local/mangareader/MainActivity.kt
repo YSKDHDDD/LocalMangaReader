@@ -38,6 +38,11 @@ import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.ceil
 
 class MainActivity : ComponentActivity() {
 
@@ -47,11 +52,17 @@ class MainActivity : ComponentActivity() {
     private var categories: List<Category> = emptyList()
     private var bookCats: Map<Long, Set<Long>> = emptyMap()
     private var filter: Long = FILTER_ALL
-    /** 搜索框里的原始文字；按空格分词后要求书名包含全部关键词 */
+    /** 阅读状态筛选：全部 / 未读 / 在读 / 已读完 */
+    private var statusFilter: Int = STATUS_ALL
+    /** 搜索框里的原始文字；按空格分词后要求每个关键词命中书名或拼音首字母 */
     private var query: String = ""
+    /** 书名 → 拼音首字母串，避免每次输入都重新换算 */
+    private val pinyinCache = HashMap<String, String>()
     private lateinit var listAdapter: BookAdapter
     private lateinit var gridAdapter: GridAdapter
     private lateinit var list: RecyclerView
+    private lateinit var continueWrap: View
+    private lateinit var continueBox: LinearLayout
     private lateinit var emptyView: View
     private lateinit var bottomBar: View
     private lateinit var subtitle: TextView
@@ -157,7 +168,7 @@ class MainActivity : ComponentActivity() {
             imageTintList = ColorStateList.valueOf(C.dim)
         }, lp(dp(17), dp(17)))
         searchInput = EditText(this).apply {
-            hint = "搜索漫画名称"
+            hint = "搜索书名或拼音首字母（如 afd）"
             setHintTextColor(C.dim)
             setTextColor(C.text)
             textSize = 14.5f
@@ -218,6 +229,30 @@ class MainActivity : ComponentActivity() {
         val content = FrameLayout(this)
         col.addView(content, lp(MP, 0, 1f))
 
+        val contentCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(contentCol, FrameLayout.LayoutParams(MP, MP))
+
+        // 继续阅读条：最近读过的几本横排展示，一点回到上次位置
+        val contCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        contCol.addView(
+            tv("继续阅读", 12f, C.dim, true).apply { setPadding(dp(20), dp(4), dp(16), dp(6)) }
+        )
+        val contScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+        }
+        continueBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(16), 0, dp(16), dp(10))
+        }
+        contScroll.addView(continueBox, FrameLayout.LayoutParams(WC, WC))
+        contCol.addView(contScroll, lp(MP, WC))
+        continueWrap = contCol
+        contentCol.addView(contCol, lp(MP, WC))
+
         listAdapter = BookAdapter()
         gridAdapter = GridAdapter()
         list = RecyclerView(this).apply {
@@ -225,7 +260,7 @@ class MainActivity : ComponentActivity() {
             itemAnimator = null
             overScrollMode = View.OVER_SCROLL_NEVER
         }
-        content.addView(list, FrameLayout.LayoutParams(MP, MP))
+        contentCol.addView(list, lp(MP, 0, 1f))
 
         emptyView = buildEmpty()
         content.addView(emptyView, FrameLayout.LayoutParams(MP, MP))
@@ -271,11 +306,11 @@ class MainActivity : ComponentActivity() {
         if (grid) {
             list.layoutManager = GridLayoutManager(this, 2)
             list.adapter = gridAdapter
-            list.setPadding(dp(12), dp(4), dp(12), dp(16))
+            list.setPadding(dp(12), dp(2), dp(12), dp(16))
         } else {
             list.layoutManager = LinearLayoutManager(this)
             list.adapter = listAdapter
-            list.setPadding(0, dp(4), 0, dp(12))
+            list.setPadding(0, dp(2), 0, dp(12))
         }
         if (::viewBtn.isInitialized) viewBtn.text = if (grid) "封面" else "列表"
     }
@@ -379,7 +414,7 @@ class MainActivity : ComponentActivity() {
         applyViewState()
     }
 
-    /** 依据分类筛选、搜索关键词（空格分词，书名需包含全部关键词）与排序方式重新计算展示列表 */
+    /** 依据分类筛选、阅读状态、搜索关键词（空格分词，书名或拼音首字母需命中全部关键词）与排序方式重新计算展示列表 */
     private fun applyViewState() {
         val q = query.trim()
         val tokens = if (q.isEmpty()) emptyList() else q.split(WHITESPACE)
@@ -392,11 +427,28 @@ class MainActivity : ComponentActivity() {
                 else -> ids != null && ids.contains(filter)
             }
             if (!inCategory) continue
-            if (tokens.isNotEmpty() && tokens.any { !b.title.contains(it, ignoreCase = true) }) continue
+            if (statusFilter != STATUS_ALL && statusOf(b) != statusFilter) continue
+            if (tokens.isNotEmpty()) {
+                var py: String? = null
+                val ok = tokens.all { tok ->
+                    if (b.title.contains(tok, ignoreCase = true)) {
+                        true
+                    } else {
+                        if (py == null) py = pinyinCache.getOrPut(b.title) { Pinyin.initials(b.title) }
+                        py!!.contains(tok.lowercase())
+                    }
+                }
+                if (!ok) continue
+            }
             books.add(b)
         }
+        // 置顶的书始终排在最前，组内再按当前排序方式
         if (app.sortByName) {
-            books.sortWith { a, b -> compareTitles(a.title, b.title) }
+            books.sortWith { a, b ->
+                if (a.pinned != b.pinned) (if (a.pinned) -1 else 1) else compareTitles(a.title, b.title)
+            }
+        } else {
+            books.sortWith(compareByDescending { it.pinned })
         }
         listAdapter.notifyDataSetChanged()
         gridAdapter.notifyDataSetChanged()
@@ -411,19 +463,81 @@ class MainActivity : ComponentActivity() {
         val filteredOut = !none && books.isEmpty()
         filterEmpty.visibility = if (filteredOut) View.VISIBLE else View.GONE
         if (filteredOut) {
-            filterEmpty.text = if (q.isNotEmpty()) {
-                "没有找到「$q」\n换个关键词试试，或切换分类"
-            } else {
-                "这个分类里还没有漫画\n长按书库里的漫画 → 设置分类"
+            filterEmpty.text = when {
+                q.isNotEmpty() -> "没有找到「$q」\n换个关键词试试，或切换分类"
+                statusFilter != STATUS_ALL -> "这个状态下还没有漫画\n再点一下选中的状态可以取消筛选"
+                else -> "这个分类里还没有漫画\n长按书库里的漫画 → 设置分类"
             }
         }
+        // 只在「全部」且没有搜索/状态筛选时显示继续阅读条，避免和筛选结果抢空间
+        val showContinue = !none && books.isNotEmpty() && q.isEmpty() &&
+            filter == FILTER_ALL && statusFilter == STATUS_ALL
+        rebuildContinue(showContinue)
         subtitle.text = when {
             none -> "仅本机 · 无网络 · 无分享"
-            q.isNotEmpty() -> "找到 ${books.size} 册 · 共 ${allBooks.size} 册"
+            books.size != allBooks.size -> "找到 ${books.size} 册 · 共 ${allBooks.size} 册"
             else -> "共 ${allBooks.size} 册 · 仅本机 · 无网络 · 无分享"
         }
         sortBtn.text = if (app.sortByName) "名称排序" else "最近阅读"
         sortBtn.setTextColor(if (app.sortByName) C.accent else C.dim)
+    }
+
+    /** 最近读过的 2~3 本：封面 + 书名 + 进度，点一下直接回到上次位置 */
+    private fun rebuildContinue(show: Boolean) {
+        continueBox.removeAllViews()
+        if (!show) {
+            continueWrap.visibility = View.GONE
+            return
+        }
+        val recent = allBooks
+            .filter { statusOf(it) != STATUS_UNREAD }
+            .sortedByDescending { it.lastReadAt }
+            .take(3)
+        if (recent.isEmpty()) {
+            continueWrap.visibility = View.GONE
+            return
+        }
+        for (b in recent) continueBox.addView(continueItem(b))
+        continueWrap.visibility = View.VISIBLE
+    }
+
+    private fun continueItem(b: Book): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(12), dp(8))
+            background = rippleRoundBg(C.surface, 16, C.line, 1, 0x1AFFFFFF)
+            layoutParams = LinearLayout.LayoutParams(dp(170), dp(74)).apply { marginEnd = dp(10) }
+            setOnClickListener { openReader(b) }
+        }
+        val cover = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = roundBg(C.surfaceHi, 8, C.line, 1)
+            clipToOutline = true
+        }
+        row.addView(cover, lp(dp(40), dp(56)))
+        val coverDoc = b.coverDoc
+        if (coverDoc != null) {
+            val uri = Pages.uri(b.treeUri, coverDoc)
+            if (cover.tag != uri) Covers.load(this, cover, uri, 140)
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, 0, 0)
+        }
+        texts.addView(tv(b.title, 12.5f, C.text, true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        texts.addView(tv(progressText(b), 11f, C.dim).apply {
+            setPadding(0, dp(4), 0, 0)
+            maxLines = 1
+        })
+        val bar = ThinProgressView(this)
+        texts.addView(bar, lp(MP, dp(3)).apply { topMargin = dp(7) })
+        bar.fraction = progressPerMille(b) / 1000f
+        row.addView(texts, lp(0, WC, 1f))
+        return row
     }
 
     private fun rebuildChips() {
@@ -442,6 +556,29 @@ class MainActivity : ComponentActivity() {
             }
             chipBox.addView(t, lp(WC, WC).apply { marginEnd = dp(8) })
         }
+        // 阅读状态筛选（描边高亮，可再点一次取消），与分类筛选叠加生效
+        fun addStatusChip(text: String, status: Int) {
+            val n = allBooks.count { statusOf(it) == status }
+            val sel = statusFilter == status
+            val t = tv("$text $n", 13f, if (sel) C.accent else C.dim, sel).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = if (sel) rippleRoundBg(0x26F2B450, 15, C.accent, 1, 0x40F2B450)
+                else rippleRoundBg(0x00000000, 15, C.line, 1)
+                setOnClickListener {
+                    statusFilter = if (statusFilter == status) STATUS_ALL else status
+                    applyViewState()
+                }
+            }
+            chipBox.addView(t, lp(WC, WC).apply { marginEnd = dp(6) })
+        }
+        addStatusChip("未读", STATUS_UNREAD)
+        addStatusChip("在读", STATUS_READING)
+        addStatusChip("已读完", STATUS_FINISHED)
+        chipBox.addView(View(this).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(dp(1), dp(16)).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            marginEnd = dp(8)
+        })
         addChip("全部 ${allBooks.size}", filter == FILTER_ALL) { setFilter(FILTER_ALL) }
         if (categories.isNotEmpty()) {
             val un = allBooks.count { bookCats[it.id].isNullOrEmpty() }
@@ -454,9 +591,68 @@ class MainActivity : ComponentActivity() {
         addChip("＋ 分类", false, highlight = true) { showCategoryManager() }
     }
 
+    // ---------- 阅读状态与进度文案 ----------
+
+    /** 阅读状态：未读 / 在读 / 已读完。横向翻到最后一页或纵向滚到最后一页底部即算读完 */
+    private fun statusOf(b: Book): Int {
+        if (b.pageCount <= 0) return STATUS_UNREAD
+        return if (b.mode == MODE_VERTICAL) {
+            when {
+                b.progressPage <= 0 && b.progressOffset <= 0.01f -> STATUS_UNREAD
+                b.progressPage >= b.pageCount - 1 && b.progressOffset >= 0.96f -> STATUS_FINISHED
+                else -> STATUS_READING
+            }
+        } else {
+            when {
+                b.progressPage <= 0 -> STATUS_UNREAD
+                b.progressPage >= b.pageCount - 1 -> STATUS_FINISHED
+                else -> STATUS_READING
+            }
+        }
+    }
+
+    private fun remainingPages(b: Book): Int {
+        val done = b.progressPage + if (b.mode == MODE_VERTICAL) b.progressOffset else 0f
+        return ceil(b.pageCount - done).toInt().coerceAtLeast(1)
+    }
+
+    /** 宫格与继续阅读条上的简短进度文案 */
+    private fun progressText(b: Book): String = when (statusOf(b)) {
+        STATUS_UNREAD -> "${b.pageCount} 页"
+        STATUS_FINISHED -> "已读完"
+        else -> "还剩 ${remainingPages(b)} 页"
+    }
+
+    /** 列表里的相对阅读时间：「3 天前读过」等；未读过的书不显示 */
+    private fun readAgo(ts: Long): String {
+        if (ts <= 0) return ""
+        val diff = System.currentTimeMillis() - ts
+        val min = 60_000L
+        val hour = 60 * min
+        val day = 24 * hour
+        return when {
+            diff < min -> "刚刚读过"
+            diff < hour -> "${diff / min} 分钟前读过"
+            diff < day -> "${diff / hour} 小时前读过"
+            diff < 2 * day -> "昨天读过"
+            diff < 30 * day -> "${diff / day} 天前读过"
+            else -> SimpleDateFormat("M 月 d 日", Locale.getDefault()).format(Date(ts)) + "读过"
+        }
+    }
+
+    private fun setPinned(bb: Book, pinned: Boolean) {
+        val nb = bb.copy(pinned = pinned)
+        val ai = allBooks.indexOfFirst { it.id == bb.id }
+        if (ai >= 0) allBooks[ai] = nb
+        app.io.launch { app.db.setPinned(bb.id, pinned) }
+        applyViewState()
+        Toast.makeText(this, if (pinned) "已置顶，固定在书库最前面" else "已取消置顶", Toast.LENGTH_SHORT).show()
+    }
+
     // ---------- 书籍操作面板（底部弹层） ----------
 
     private fun progressPerMille(b: Book): Int {
+        if (statusOf(b) == STATUS_FINISHED) return 1000
         val frac = if (b.pageCount > 0) {
             (b.progressPage + if (b.mode == MODE_VERTICAL) b.progressOffset else 0f) / b.pageCount
         } else 0f
@@ -512,11 +708,12 @@ class MainActivity : ComponentActivity() {
             setLineSpacing(0f, 1.15f)
         })
         val perMille = progressPerMille(bb)
-        headTexts.addView(
-            tv("共 ${bb.pageCount} 页 · " + if (bb.progressPage > 0) "已读 ${perMille / 10}%" else "未开始", 12f, C.dim).apply {
-                setPadding(0, dp(6), 0, 0)
-            }
-        )
+        val headMeta = when (statusOf(bb)) {
+            STATUS_UNREAD -> "共 ${bb.pageCount} 页 · 未开始"
+            STATUS_FINISHED -> "共 ${bb.pageCount} 页 · 已读完"
+            else -> "共 ${bb.pageCount} 页 · 已读 ${perMille / 10}%"
+        }
+        headTexts.addView(tv(headMeta, 12f, C.dim).apply { setPadding(0, dp(6), 0, 0) })
         head.addView(headTexts, lp(0, WC, 1f))
         sheet.addView(head, lp(MP, WC).apply { topMargin = dp(14) })
 
@@ -565,6 +762,11 @@ class MainActivity : ComponentActivity() {
         sheet.addView(actionRow(R.drawable.ic_copy, "复制书名", C.accent) {
             d.dismiss()
             copyTitle(bb.title)
+        }, lp(MP, dp(50)))
+        val curPin = allBooks.firstOrNull { it.id == bb.id } ?: bb
+        sheet.addView(actionRow(R.drawable.ic_pin, if (curPin.pinned) "取消置顶" else "置顶", C.text) {
+            d.dismiss()
+            setPinned(curPin, !curPin.pinned)
         }, lp(MP, dp(50)))
         sheet.addView(actionRow(R.drawable.ic_label, "设置分类", C.text) {
             d.dismiss()
@@ -889,12 +1091,70 @@ class MainActivity : ComponentActivity() {
         }
         row.addView(sw, lp(dp(48), dp(28)).apply { marginStart = dp(8) })
         box.addView(row, lp(MP, WC))
+
+        // 存储占用：数据库、私有副本、封面缓存，附清理封面缓存
+        box.addView(View(this).apply { setBackgroundColor(0xFF2A2E36.toInt()) }, lp(MP, dp(1)).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(14)
+        })
+        box.addView(tv("存储占用", 15f, C.text, true))
+        val storageText = tv("正在统计…", 13f, C.dim).apply {
+            setLineSpacing(0f, 1.55f)
+            setPadding(0, dp(8), 0, 0)
+        }
+        box.addView(storageText, lp(MP, WC))
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, dp(2))
+        }
+        actions.addView(pillAction("刷新统计", C.text) { refreshStorage(storageText) })
+        actions.addView(
+            pillAction("清理封面缓存", C.accent) {
+                Covers.clear()
+                refreshStorage(storageText)
+                Toast.makeText(this@MainActivity, "已清理封面缓存，下次显示时重新加载", Toast.LENGTH_SHORT).show()
+            },
+            lp(WC, WC).apply { marginStart = dp(8) }
+        )
+        box.addView(actions, lp(MP, WC))
+
         val dialog = AlertDialog.Builder(this, R.style.AppDialog)
             .setView(box)
             .setPositiveButton("完成", null)
             .create()
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(C.accent)
+        refreshStorage(storageText)
+    }
+
+    /** 统计书库数据库、私有副本目录与内存封面缓存，结果写到 storageText */
+    private fun refreshStorage(storageText: TextView) {
+        storageText.text = "正在统计…"
+        lifecycleScope.launch {
+            val (dbBytes, copyBytes, copyDirs) = withContext(Dispatchers.IO) {
+                var db = 0L
+                File(applicationInfo.dataDir, "databases").listFiles()?.forEach {
+                    if (it.isFile && it.name.startsWith("library.db")) db += it.length()
+                }
+                var copies = 0L
+                var dirs = 0
+                File(filesDir, "books").listFiles()?.forEach { dir ->
+                    if (dir.isDirectory) {
+                        dirs++
+                        dir.walk().forEach { f -> if (f.isFile) copies += f.length() }
+                    }
+                }
+                Triple(db, copies, dirs)
+            }
+            val (n, mem) = Covers.stats()
+            if (isDestroyed || storageText.windowToken == null) return@launch
+            storageText.text = buildString {
+                append("数据库：${formatBytes(dbBytes)}\n")
+                append("私有副本（解压 / 导入副本）：${formatBytes(copyBytes)}")
+                if (copyDirs > 0) append(" · $copyDirs 个目录")
+                append("\n封面缓存（内存）：$n 张 · 约 ${formatBytes(mem)}")
+            }
+        }
     }
 
     private inner class BookAdapter : RecyclerView.Adapter<BookAdapter.VH>() {
@@ -942,8 +1202,9 @@ class MainActivity : ComponentActivity() {
             mid.addView(title, LinearLayout.LayoutParams(MP, WC))
             val meta = c.tv("", 13f, C.dim).apply {
                 setPadding(0, c.dp(7), 0, 0)
-                maxLines = 1
+                maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
+                setLineSpacing(0f, 1.2f)
             }
             mid.addView(meta, LinearLayout.LayoutParams(MP, WC))
             val bar = ThinProgressView(c)
@@ -959,16 +1220,23 @@ class MainActivity : ComponentActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val b = books[position]
             holder.title.text = b.title
-            val frac = if (b.pageCount > 0) {
-                (b.progressPage + if (b.mode == MODE_VERTICAL) b.progressOffset else 0f) / b.pageCount
-            } else 0f
-            val perMille = (frac * 1000).toInt().coerceIn(0, 1000)
+            val perMille = progressPerMille(b)
             holder.bar.fraction = perMille / 1000f
-            val baseMeta = if (b.progressPage > 0) "已读 ${perMille / 10}% · 共 ${b.pageCount} 页" else "共 ${b.pageCount} 页 · 未开始"
+            val st = statusOf(b)
+            val baseMeta = when (st) {
+                STATUS_UNREAD -> "共 ${b.pageCount} 页 · 未开始"
+                STATUS_FINISHED -> "已读完 · 共 ${b.pageCount} 页"
+                else -> "已读 ${perMille / 10}% · 还剩 ${remainingPages(b)} 页"
+            }
             val catNames = bookCats[b.id]?.let { ids ->
                 categories.filter { ids.contains(it.id) }.joinToString(" / ") { it.name }
             } ?: ""
-            holder.meta.text = if (catNames.isEmpty()) baseMeta else "$baseMeta · $catNames"
+            holder.meta.text = buildList {
+                if (b.pinned) add("置顶")
+                add(baseMeta)
+                if (catNames.isNotEmpty()) add(catNames)
+                if (st != STATUS_UNREAD) add(readAgo(b.lastReadAt))
+            }.joinToString(" · ")
             holder.chip.text = if (b.mode == MODE_VERTICAL) "↕ 纵向" else "↔ 横向"
 
             val coverDoc = b.coverDoc
@@ -1017,7 +1285,8 @@ class MainActivity : ComponentActivity() {
             val title: TextView,
             val bar: ThinProgressView,
             val meta: TextView,
-            val mode: TextView
+            val mode: TextView,
+            val pin: TextView
         ) : RecyclerView.ViewHolder(card)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -1060,6 +1329,17 @@ class MainActivity : ComponentActivity() {
                 topMargin = c.dp(9)
                 marginEnd = c.dp(9)
             })
+            val pin = c.tv("置顶", 10.5f, C.onAccent, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(c.dp(8), c.dp(4), c.dp(8), c.dp(4))
+                background = c.roundBg(C.accent, 9)
+                visibility = View.GONE
+            }
+            coverBox.addView(pin, FrameLayout.LayoutParams(WC, WC).apply {
+                gravity = Gravity.TOP or Gravity.START
+                topMargin = c.dp(9)
+                marginStart = c.dp(9)
+            })
             card.addView(coverBox, LinearLayout.LayoutParams(MP, WC))
 
             val info = LinearLayout(c).apply {
@@ -1075,7 +1355,7 @@ class MainActivity : ComponentActivity() {
             }
             info.addView(meta, LinearLayout.LayoutParams(WC, WC))
             card.addView(info, LinearLayout.LayoutParams(MP, WC))
-            return VH(card, cover, title, bar, meta, mode)
+            return VH(card, cover, title, bar, meta, mode, pin)
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
@@ -1083,7 +1363,8 @@ class MainActivity : ComponentActivity() {
             holder.title.text = b.title
             val perMille = progressPerMille(b)
             holder.bar.fraction = perMille / 1000f
-            holder.meta.text = if (b.progressPage > 0) "已读 ${perMille / 10}%" else "${b.pageCount} 页"
+            holder.meta.text = progressText(b)
+            holder.pin.visibility = if (b.pinned) View.VISIBLE else View.GONE
             holder.mode.text = if (b.mode == MODE_VERTICAL) "↕" else "↔"
 
             val coverDoc = b.coverDoc
@@ -1120,3 +1401,9 @@ class MainActivity : ComponentActivity() {
 
 /** 搜索关键词分隔：任意空白字符 */
 private val WHITESPACE = Regex("\\s+")
+
+/** 阅读状态筛选：全部 / 未读 / 在读 / 已读完 */
+private const val STATUS_ALL = 0
+private const val STATUS_UNREAD = 1
+private const val STATUS_READING = 2
+private const val STATUS_FINISHED = 3

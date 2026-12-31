@@ -163,7 +163,8 @@ class PageView(context: Context) : View(context) {
 
 class PagerAdapter(
     private val treeUri: String,
-    private val pages: List<String>
+    private val pages: List<String>,
+    private val bg: () -> Int
 ) : RecyclerView.Adapter<PagerAdapter.VH>() {
 
     class VH(val view: PageView) : RecyclerView.ViewHolder(view)
@@ -171,10 +172,12 @@ class PagerAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = PageView(parent.context)
         v.layoutParams = RecyclerView.LayoutParams(MP, MP)
+        v.setBackgroundColor(bg())
         return VH(v)
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
+        holder.view.setBackgroundColor(bg())
         holder.view.load(Pages.uri(treeUri, pages[position]), position + 1)
     }
 

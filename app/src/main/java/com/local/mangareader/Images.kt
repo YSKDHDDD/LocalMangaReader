@@ -211,9 +211,13 @@ object Covers {
         val key = "$reqW|$uri"
         val hit = cache.get(key)
         if (hit != null) {
+            iv.animate().cancel()
+            iv.alpha = 1f
             iv.setImageBitmap(hit)
             return
         }
+        iv.animate().cancel()
+        iv.alpha = 1f
         iv.setImageDrawable(null)
         val appCtx = ctx.applicationContext
         lock.withLock {
@@ -259,14 +263,24 @@ object Covers {
         if (iv.tag != req.uri) return
         val hit = cache.get(req.key)
         if (hit != null) {
-            main.post { if (iv.tag == req.uri) iv.setImageBitmap(hit) }
+            main.post {
+                if (iv.tag == req.uri) {
+                    iv.animate().cancel()
+                    iv.alpha = 1f
+                    iv.setImageBitmap(hit)
+                }
+            }
             return
         }
         val bmp = decodeScaled(req.ctx, req.uri, req.reqW, req.maxBytes) ?: return
         main.post {
             if (req.gen == lock.withLock { generation } && iv.tag == req.uri) {
                 cache.put(req.key, bmp)
+                // 解码完成后淡入，避免封面突然跳出来
+                iv.animate().cancel()
+                iv.alpha = 0f
                 iv.setImageBitmap(bmp)
+                iv.animate().alpha(1f).setDuration(180).start()
             }
         }
     }

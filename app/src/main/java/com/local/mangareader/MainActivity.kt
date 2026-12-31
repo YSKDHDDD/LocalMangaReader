@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var navLabels: List<TextView>
     private lateinit var selBar: View
     private lateinit var selTitle: TextView
+    private var selAll: TextView? = null
     private lateinit var selActions: View
     private lateinit var undoBar: View
     private lateinit var undoText: TextView
@@ -447,6 +448,13 @@ class MainActivity : ComponentActivity() {
         }
         selTitle = tv("已选 0 册", 17f, C.text, true)
         sbar.addView(selTitle, lp(0, WC, 1f))
+        selAll = tv("全选", 13f, C.text, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = rippleRoundBg(C.surfaceHi, 14, C.line, 1)
+            setOnClickListener { toggleSelectAll() }
+        }
+        sbar.addView(selAll, lp(WC, WC).apply { marginEnd = dp(8) })
         sbar.addView(tv("取消", 13f, C.text, true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -551,7 +559,7 @@ class MainActivity : ComponentActivity() {
         mine.addView(mineCol, ViewGroup.LayoutParams(MP, WC))
         mineCol.addView(tv("我的", 22f, C.text, true).apply { setPadding(dp(20), dp(16), dp(20), dp(2)) }, lp(MP, WC))
         mineCol.addView(
-            tv("本地漫画 · 仅本机 · 无网络 · 无分享", 12f, C.dim).apply { setPadding(dp(20), dp(0), dp(20), dp(10)) },
+            tv("隐私、存储与备份", 12f, C.dim).apply { setPadding(dp(20), dp(0), dp(20), dp(10)) },
             lp(MP, WC)
         )
         fun card(): LinearLayout = LinearLayout(this).apply {
@@ -1024,7 +1032,7 @@ class MainActivity : ComponentActivity() {
         applySelectionChrome()
     }
 
-    /** 最近读过的 2~3 本：封面 + 书名 + 进度，点一下直接回到上次位置 */
+    /** 正在读的最近 3 本（未读完、已开读）：封面 + 书名 + 进度，点一下直接回到上次位置；读完的书不再占这里 */
     private fun rebuildContinue(show: Boolean) {
         continueBox.removeAllViews()
         if (!show) {
@@ -1032,7 +1040,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val recent = allBooks
-            .filter { statusOf(it) != STATUS_UNREAD }
+            .filter { statusOf(it) == STATUS_READING }
             .sortedByDescending { it.lastReadAt }
             .take(3)
         if (recent.isEmpty()) {
@@ -1110,7 +1118,7 @@ class MainActivity : ComponentActivity() {
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(4))
+            setPadding(0, dp(2), 0, dp(5))
         }
         head.addView(tv("最近搜索", 12f, C.dim, true), lp(0, WC, 1f))
         head.addView(tv("清空", 12f, C.accent, true).apply {
@@ -1122,39 +1130,38 @@ class MainActivity : ComponentActivity() {
             }
         })
         historyBox.addView(head, lp(MP, WC))
+        // 关键词做成胶囊标签，一行放不下自动换行，比一长列更省空间
+        val flow = FlowLayout(this)
         for (k in hist) {
-            val row = LinearLayout(this).apply {
+            val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(2), 0, 0, 0)
-                background = rippleRoundBg(0x00000000, 10, null, 1, 0x1FFFFFFF)
+                background = rippleRoundBg(C.surface, 18, C.line, 1, 0x1FFFFFFF)
+                setPadding(dp(13), 0, dp(2), 0)
                 setOnClickListener {
                     searchInput.setText(k)
                     searchInput.setSelection(k.length)
                 }
             }
-            row.addView(ImageView(this).apply {
-                setImageResource(R.drawable.ic_clock)
-                imageTintList = ColorStateList.valueOf(C.dim)
-            }, lp(dp(16), dp(16)))
-            row.addView(tv(k, 14f, C.text).apply {
+            chip.addView(tv(k, 13f, C.text).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(10), dp(9), dp(8), dp(9))
-            }, lp(0, WC, 1f))
-            row.addView(ImageView(this).apply {
+                maxWidth = dp(150)
+            }, lp(WC, WC))
+            chip.addView(ImageView(this).apply {
                 setImageResource(R.drawable.ic_close)
                 imageTintList = ColorStateList.valueOf(C.dim)
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                rippleBackground()
+                setPadding(dp(7), dp(7), dp(7), dp(7))
+                background = rippleRoundBg(0x00000000, 15, null, 1, 0x1FFFFFFF)
                 contentDescription = "删除这条搜索记录"
                 setOnClickListener {
                     app.searchHistory = app.searchHistory.filter { it != k }
                     rebuildHistory()
                 }
-            }, lp(dp(34), dp(34)))
-            historyBox.addView(row, lp(MP, WC).apply { topMargin = dp(2) })
+            }, lp(dp(30), dp(36)))
+            flow.addView(chip, ViewGroup.LayoutParams(WC, dp(36)))
         }
+        historyBox.addView(flow, lp(MP, WC).apply { bottomMargin = dp(2) })
     }
 
     /** 书名里命中的关键词用琥珀色加粗高亮 */
@@ -1355,7 +1362,20 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleSelect(b: Book) {
         if (!selected.add(b.id)) selected.remove(b.id)
+        updateSelectionUi()
+    }
+
+    /** 全选当前列表里的漫画；已经全选时再点一次取消全选 */
+    private fun toggleSelectAll() {
+        val allIn = books.isNotEmpty() && books.all { it.id in selected }
+        if (allIn) selected.clear() else for (b in books) selected.add(b.id)
+        updateSelectionUi()
+    }
+
+    private fun updateSelectionUi() {
         selTitle.text = "已选 ${selected.size} 册"
+        val allIn = books.isNotEmpty() && books.all { it.id in selected }
+        selAll?.text = if (allIn) "取消全选" else "全选"
         list.adapter?.notifyDataSetChanged()
     }
 
@@ -1363,6 +1383,8 @@ class MainActivity : ComponentActivity() {
     private fun applySelectionChrome() {
         if (!::selBar.isInitialized) return
         selTitle.text = "已选 ${selected.size} 册"
+        val allIn = books.isNotEmpty() && books.all { it.id in selected }
+        selAll?.text = if (allIn) "取消全选" else "全选"
         selBar.visibility = if (selecting) View.VISIBLE else View.GONE
         selActions.visibility = if (selecting && books.isNotEmpty()) View.VISIBLE else View.GONE
         if (selecting) {
@@ -1936,7 +1958,7 @@ class MainActivity : ComponentActivity() {
 
     /** 宫格与继续阅读条上的简短进度文案 */
     private fun progressText(b: Book): String = when (statusOf(b)) {
-        STATUS_UNREAD -> "${b.pageCount} 页"
+        STATUS_UNREAD -> "共 ${b.pageCount} 页"
         STATUS_FINISHED -> "已读完"
         else -> "还剩 ${remainingPages(b)} 页"
     }
@@ -2471,7 +2493,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+            background = rippleRoundBg(C.surface, 18, C.line, 1, 0x1AFFFFFF)
             setOnClickListener { openReader(b, page) }
         }
         val cover = ImageView(this).apply {
@@ -2505,7 +2527,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+            background = rippleRoundBg(C.surface, 18, C.line, 1, 0x1AFFFFFF)
             setOnClickListener { openReader(b) }
         }
         val coverBox = FrameLayout(this).apply { background = roundBg(C.surfaceHi, 12, C.line, 1) }
@@ -2698,6 +2720,7 @@ class MainActivity : ComponentActivity() {
             val cover: ImageView,
             val title: TextView,
             val meta: TextView,
+            val tags: TextView,
             val bar: ThinProgressView,
             val chip: TextView
         ) : RecyclerView.ViewHolder(row)
@@ -2708,7 +2731,7 @@ class MainActivity : ComponentActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(c.dp(14), c.dp(14), c.dp(14), c.dp(14))
-                background = c.rippleRoundBg(C.surface, 20, null, 1, 0x1AFFFFFF)
+                background = c.rippleRoundBg(C.surface, 20, C.line, 1, 0x1AFFFFFF)
                 layoutParams = RecyclerView.LayoutParams(MP, WC).apply {
                     setMargins(c.dp(16), c.dp(6), c.dp(16), c.dp(6))
                 }
@@ -2734,21 +2757,27 @@ class MainActivity : ComponentActivity() {
                 setLineSpacing(0f, 1.15f)
             }
             mid.addView(title, LinearLayout.LayoutParams(MP, WC))
-            val meta = c.tv("", 13f, C.dim).apply {
+            val meta = c.tv("", 12.5f, C.dim).apply {
                 setPadding(0, c.dp(7), 0, 0)
-                maxLines = 2
+                maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                setLineSpacing(0f, 1.2f)
             }
             mid.addView(meta, LinearLayout.LayoutParams(MP, WC))
+            // 第二行放标签信息（置顶 / 分类 / 拼音命中 / 读过多久），没有内容时整行隐藏
+            val tags = c.tv("", 12f, C.dim).apply {
+                setPadding(0, c.dp(5), 0, 0)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            mid.addView(tags, LinearLayout.LayoutParams(MP, WC))
             val bar = ThinProgressView(c)
-            mid.addView(bar, LinearLayout.LayoutParams(MP, c.dp(5)).apply { topMargin = c.dp(12) })
+            mid.addView(bar, LinearLayout.LayoutParams(MP, c.dp(5)).apply { topMargin = c.dp(11) })
             val chip = c.tv("", 14f, C.text, true).apply {
                 gravity = Gravity.CENTER
                 background = c.rippleRoundBg(C.surfaceHi, 14, C.line, 1)
             }
             row.addView(chip, LinearLayout.LayoutParams(c.dp(76), c.dp(46)))
-            return VH(row, cover, title, meta, bar, chip)
+            return VH(row, cover, title, meta, tags, bar, chip)
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
@@ -2758,7 +2787,7 @@ class MainActivity : ComponentActivity() {
             val perMille = progressPerMille(b)
             holder.bar.fraction = perMille / 1000f
             val st = statusOf(b)
-            val baseMeta = when (st) {
+            holder.meta.text = when (st) {
                 STATUS_UNREAD -> "共 ${b.pageCount} 页 · 未开始"
                 STATUS_FINISHED -> "已读完 · 共 ${b.pageCount} 页"
                 else -> "已读 ${perMille / 10}% · 还剩 ${remainingPages(b)} 页"
@@ -2766,13 +2795,14 @@ class MainActivity : ComponentActivity() {
             val catNames = bookCats[b.id]?.let { ids ->
                 categories.filter { ids.contains(it.id) }.joinToString(" / ") { it.name }
             } ?: ""
-            holder.meta.text = buildList {
+            val tags = buildList {
                 if (b.pinned) add("置顶")
-                add(baseMeta)
-                if (pinyinHit(b, tokens)) add("拼音首字母命中")
                 if (catNames.isNotEmpty()) add(catNames)
+                if (pinyinHit(b, tokens)) add("拼音首字母命中")
                 if (st != STATUS_UNREAD) add(readAgo(b.lastReadAt))
-            }.joinToString(" · ")
+            }
+            holder.tags.text = tags.joinToString(" · ")
+            holder.tags.visibility = if (tags.isEmpty()) View.GONE else View.VISIBLE
             val c = holder.row.context
             val isSel = selecting && b.id in selected
             if (selecting) {
@@ -2782,12 +2812,12 @@ class MainActivity : ComponentActivity() {
                 holder.chip.background = if (isSel) c.roundBg(C.accent, 14)
                 else c.rippleRoundBg(C.surfaceHi, 14, C.line, 1)
                 holder.row.background = if (isSel) c.rippleRoundBg(0x1FF2B450, 20, C.accent, 2, 0x1FFFFFFF)
-                else c.rippleRoundBg(C.surface, 20, null, 1, 0x1AFFFFFF)
+                else c.rippleRoundBg(C.surface, 20, C.line, 1, 0x1AFFFFFF)
             } else {
                 holder.chip.text = if (b.mode == MODE_VERTICAL) "↕ 纵向" else "↔ 横向"
                 holder.chip.setTextColor(C.text)
                 holder.chip.background = c.rippleRoundBg(C.surfaceHi, 14, C.line, 1)
-                holder.row.background = c.rippleRoundBg(C.surface, 20, null, 1, 0x1AFFFFFF)
+                holder.row.background = c.rippleRoundBg(C.surface, 20, C.line, 1, 0x1AFFFFFF)
             }
 
             val coverDoc = b.coverDoc
@@ -2843,7 +2873,7 @@ class MainActivity : ComponentActivity() {
             val card = LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(c.dp(7), c.dp(7), c.dp(7), c.dp(10))
-                background = c.rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+                background = c.rippleRoundBg(C.surface, 18, C.line, 1, 0x1AFFFFFF)
                 layoutParams = RecyclerView.LayoutParams(MP, WC).apply {
                     setMargins(c.dp(5), c.dp(4), c.dp(5), c.dp(4))
                 }
@@ -2935,12 +2965,12 @@ class MainActivity : ComponentActivity() {
                 else c.roundBg(0x990A0B0E.toInt(), 12, 0xCCFFFFFF.toInt(), 1)
                 holder.check.setTextColor(if (isSel) C.onAccent else 0x00000000)
                 holder.card.background = if (isSel) c.rippleRoundBg(0x1FF2B450, 18, C.accent, 2, 0x1FFFFFFF)
-                else c.rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+                else c.rippleRoundBg(C.surface, 18, C.line, 1, 0x1AFFFFFF)
             } else {
                 holder.mode.visibility = View.VISIBLE
                 holder.check.visibility = View.GONE
                 holder.mode.text = if (b.mode == MODE_VERTICAL) "↕" else "↔"
-                holder.card.background = c.rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+                holder.card.background = c.rippleRoundBg(C.surface, 18, C.line, 1, 0x1AFFFFFF)
             }
 
             val coverDoc = b.coverDoc

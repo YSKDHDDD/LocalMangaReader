@@ -57,6 +57,8 @@ class ReaderActivity : ComponentActivity() {
     private var rtl = true
     private var currentPage = 0
     private var currentOffset = 0f
+    /** 本次打开是否已经提示过「已读完」，避免重复弹出 */
+    private var finishedNotified = false
     private var prepared = false
     /** 当前阅读背景色（由阅读设置里的「背景色」决定） */
     private var backdrop = Color.BLACK
@@ -186,7 +188,7 @@ class ReaderActivity : ComponentActivity() {
         hint = tv(hintText(), 13f, C.text).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(9), dp(16), dp(9))
-            background = roundBg(0xCC000000.toInt(), 18)
+            background = roundBg(0xE61B1E25.toInt(), 18, C.line, 1)
             alpha = 0f
             visibility = View.GONE
         }
@@ -206,7 +208,8 @@ class ReaderActivity : ComponentActivity() {
                 } else {
                     lastBack = now
                     showToolbar()
-                    Toast.makeText(this@ReaderActivity, "再按一次返回书库", Toast.LENGTH_SHORT).show()
+                    // 用片内提示代替系统 Toast，不会压住底部按钮
+                    showHint("再按一次返回书库", aboveBar = true)
                 }
             }
         })
@@ -241,13 +244,15 @@ class ReaderActivity : ComponentActivity() {
                 currentPage = jumpPage
                 currentOffset = 0f
             }
+            // 打开时已经在最后一页（已读完的书）：不弹「已读完」提示，只有本次翻到结尾才提示
+            finishedNotified = mode == MODE_HORIZONTAL && currentPage >= p.lastIndex
             prepared = true
             buildToolbar()
             updateToolbar()
             openMode(mode, currentPage, currentOffset)
             updatePageLabel()
             updateIndicator()
-            showHint()
+            showHint(hintText())
         }
     }
 
@@ -472,6 +477,12 @@ class ReaderActivity : ComponentActivity() {
         flashIndicator()
         seek?.progress = currentPage
         scheduleSave()
+        // 横向翻到最后一页：轻提示一次「已读完」（纵向滚到底时页面末尾本身已有「已读完」尾注）
+        val atEnd = mode == MODE_HORIZONTAL && currentPage == pages.lastIndex
+        if (atEnd && !finishedNotified) {
+            finishedNotified = true
+            showHint("已读完 · 共 ${pages.size} 页")
+        }
     }
 
     private fun jumpTo(page: Int) {
@@ -508,11 +519,7 @@ class ReaderActivity : ComponentActivity() {
         updateIndicator()
         flashIndicator()
         scheduleSave()
-        Toast.makeText(
-            this,
-            if (mode == MODE_VERTICAL) "已切换为纵向 · 连续滚动" else "已切换为横向 · 整页滑动",
-            Toast.LENGTH_SHORT
-        ).show()
+        showHint(if (mode == MODE_VERTICAL) "已切换为纵向 · 连续滚动" else "已切换为横向 · 整页滑动")
     }
 
     // ---------- 快速跳页 / 书签 ----------
@@ -582,7 +589,7 @@ class ReaderActivity : ComponentActivity() {
             dialog?.dismiss()
             hideToolbar()
             jumpTo(page)
-            Toast.makeText(this@ReaderActivity, "已跳到第 ${page + 1} 页", Toast.LENGTH_SHORT).show()
+            showHint("已跳到第 ${page + 1} 页")
             scheduleHide()
         }
         fun rebuildMarks() {
@@ -765,7 +772,7 @@ class ReaderActivity : ComponentActivity() {
                 if (!rv.canScrollVertically(1)) {
                     autoOn = false
                     updateAutoUi()
-                    Toast.makeText(this@ReaderActivity, "已滚动到结尾", Toast.LENGTH_SHORT).show()
+                    showHint("已滚动到结尾")
                     break
                 }
             }
@@ -799,7 +806,7 @@ class ReaderActivity : ComponentActivity() {
                 if (cur >= pages.lastIndex) {
                     autoOn = false
                     updateAutoUi()
-                    Toast.makeText(this@ReaderActivity, "已翻到最后一页", Toast.LENGTH_SHORT).show()
+                    showHint("已翻到最后一页")
                     break
                 }
                 // RTL 只影响视觉方向，适配器顺序不变，下一页始终是 current + 1
@@ -820,6 +827,7 @@ class ReaderActivity : ComponentActivity() {
         val on = autoOn
         label.text = if (on) "暂停" else "自动"
         label.setTextColor(if (on) C.onAccent else C.text)
+        tbAutoIcon?.setImageResource(if (on) R.drawable.ic_pause else R.drawable.ic_play)
         tbAutoIcon?.imageTintList = ColorStateList.valueOf(if (on) C.onAccent else C.text)
         btnAuto?.background = if (on) rippleRoundBg(C.accent, 14, null, 1, 0x33000000)
         else rippleRoundBg(C.surface, 14, C.line, 1, 0x1FFFFFFF)
@@ -961,7 +969,7 @@ class ReaderActivity : ComponentActivity() {
             openMode(MODE_HORIZONTAL, currentPage, 0f)
         }
         scheduleHide()
-        Toast.makeText(this, if (rtl) "翻页方向：从右往左" else "翻页方向：从左往右", Toast.LENGTH_SHORT).show()
+        showHint(if (rtl) "翻页方向：从右往左" else "翻页方向：从左往右", aboveBar = true)
     }
 
     // ---------- 进度与持久化 ----------
@@ -1469,13 +1477,33 @@ class ReaderActivity : ComponentActivity() {
         seek?.progress = currentPage
     }
 
-    private fun showHint() {
+    private fun showHint(text: String, aboveBar: Boolean = false) {
         val h = hint ?: return
+        h.text = text
+        val lpp = h.layoutParams as? FrameLayout.LayoutParams
+        if (lpp != null && !aboveBar && lpp.bottomMargin != dp(48)) {
+            lpp.bottomMargin = dp(48)
+            h.layoutParams = lpp
+        }
         hintJob?.cancel()
         h.animate().cancel()
         h.visibility = View.VISIBLE
         h.alpha = 0f
         h.animate().alpha(1f).setDuration(180).start()
+        if (aboveBar) {
+            // 等工具条完成布局后再把提示移到它上方（自动阅读时底部还会多出速度滑条）
+            h.post {
+                if (h.visibility != View.VISIBLE || root.height <= 0) return@post
+                val tb = toolBottom ?: return@post
+                if (tb.height <= 0 || toolbar?.visibility != View.VISIBLE) return@post
+                val p = h.layoutParams as? FrameLayout.LayoutParams ?: return@post
+                val want = (root.height - tb.top) + dp(10)
+                if (p.bottomMargin != want) {
+                    p.bottomMargin = want
+                    h.layoutParams = p
+                }
+            }
+        }
         hintJob = lifecycleScope.launch {
             delay(3200)
             hideHint()

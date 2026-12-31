@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 
 /** 应用标记：琥珀色圆角方块 + 摊开的书页，用在书库标题旁和空状态 */
@@ -122,6 +123,66 @@ class RatioFrameLayout @JvmOverloads constructor(
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
         } else {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+}
+
+/** 自动换行的流式容器：一行放不下就换到下一行，用于搜索历史胶囊等小标签 */
+class FlowLayout @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : ViewGroup(ctx, attrs) {
+    private val hGap = ctx.dp(8)
+    private val vGap = ctx.dp(8)
+
+    private fun measureChild(c: View, avail: Int) {
+        c.measure(
+            MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        )
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val avail = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+        var x = 0
+        var y = 0
+        var rowH = 0
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            if (c.visibility == View.GONE) continue
+            measureChild(c, avail)
+            val cw = c.measuredWidth
+            val ch = c.measuredHeight
+            if (x > 0 && x + cw > avail) {
+                x = 0
+                y += rowH + vGap
+                rowH = 0
+            }
+            x += cw + hGap
+            if (ch > rowH) rowH = ch
+        }
+        val h = y + rowH + paddingTop + paddingBottom
+        setMeasuredDimension(
+            resolveSize(avail + paddingLeft + paddingRight, widthMeasureSpec),
+            resolveSize(h, heightMeasureSpec)
+        )
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val avail = (r - l - paddingLeft - paddingRight).coerceAtLeast(0)
+        var x = paddingLeft
+        var y = paddingTop
+        var rowH = 0
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            if (c.visibility == View.GONE) continue
+            val cw = c.measuredWidth
+            val ch = c.measuredHeight
+            if (x > paddingLeft && x + cw > paddingLeft + avail) {
+                x = paddingLeft
+                y += rowH + vGap
+                rowH = 0
+            }
+            c.layout(x, y, x + cw, y + ch)
+            x += cw + hGap
+            if (ch > rowH) rowH = ch
         }
     }
 }

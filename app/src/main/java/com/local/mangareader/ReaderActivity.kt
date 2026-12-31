@@ -1489,6 +1489,8 @@ class ReaderActivity : ComponentActivity() {
         h.animate().cancel()
         h.visibility = View.VISIBLE
         h.alpha = 0f
+        // 工具条的半透明遮罩是后加进容器的，会把提示一起压暗；把提示提到最上层保持清晰
+        h.bringToFront()
         h.animate().alpha(1f).setDuration(180).start()
         if (aboveBar) {
             // 等工具条完成布局后再把提示移到它上方（自动阅读时底部还会多出速度滑条）

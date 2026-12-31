@@ -328,7 +328,7 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 | v2.1 | 书库体验优化并精简导入：新增标题下方**搜索框**（按书名实时筛选、空格分词、分类叠加、无结果提示、一键清空）；长按面板新增**「复制书名」**（一键复制到剪贴板）；封面宫格改为**一行 2 个大封面**（更大封面、15sp 标题、进度条与百分比、方向角标），列表改为**更大卡片**（84×116 封面、18sp 标题）；**移除「导入图片」入口**（含相册选图与相关代码），仅保留文件夹 / 压缩包导入，旧版本已导入的相册图片书仍可正常阅读 |
 | v2.2 | 书库置顶与阅读状态筛选、拼音首字母搜索、继续阅读条、阅读设置面板（亮度/背景色/方向/淡入/点击分区）、书签、存储占用 |
 | v2.3 | 底部导航三分区、筛选标签重排与联动计数、封面解码队列、局部刷新 |
-| v2.4 | 阅读器工具条图标化、屏幕内提示与音量键翻页、纵向读完判断；移出撤销与回收站、批量全选、系列归组；搜索历史胶囊与命中高亮、最近书签汇总；备份与迁移、更新说明；卡片/列表细节打磨与封面淡入 |
+| v2.4 | 阅读器工具条图标化、屏幕内提示（置顶显示不再被遮罩压暗）与音量键翻页、纵向读完判断；移出撤销与回收站、批量全选、系列归组；搜索历史胶囊与命中高亮、最近书签汇总；备份与迁移、更新说明；卡片/列表细节打磨与封面淡入 |
 
 ### 历史版本（保留可下载）
 
@@ -336,7 +336,7 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 
 | 版本 | 仓库内安装包 | GitHub Release 下载 | 版本说明 |
 | --- | --- | --- | --- |
-| v2.4（最新） | `dist/本地漫画-v2.4-release.apk`<br>SHA-256 `8ac6d475…16a2d64c`（363,779 字节） | [LocalMangaReader-v2.4.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.4/LocalMangaReader-v2.4.apk) | [v2.4 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.4)：阅读器工具条图标化、屏幕内提示与音量键翻页、纵向读完判断；移出撤销与回收站、批量全选、系列归组；搜索历史胶囊与命中高亮、最近书签汇总；备份与迁移、更新说明；卡片/列表细节打磨与封面淡入 |
+| v2.4（最新） | `dist/本地漫画-v2.4-release.apk`<br>SHA-256 `12fd5524…ee562768`（363,803 字节） | [LocalMangaReader-v2.4.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.4/LocalMangaReader-v2.4.apk) | [v2.4 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.4)：阅读器工具条图标化、屏幕内提示（置顶显示不再被遮罩压暗）与音量键翻页、纵向读完判断；移出撤销与回收站、批量全选、系列归组；搜索历史胶囊与命中高亮、最近书签汇总；备份与迁移、更新说明；卡片/列表细节打磨与封面淡入 |
 | v2.3 | `dist/本地漫画-v2.3-release.apk`<br>SHA-256 `45f7bd2e…9bf09cf1`（332,715 字节） | [LocalMangaReader-v2.3.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.3/LocalMangaReader-v2.3.apk) | [v2.3 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.3)：底部导航三分区、筛选标签重排与联动计数、封面解码队列、局部刷新 |
 | v2.2 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `487be69c…96d531fa`（322,063 字节） | [LocalMangaReader-v2.2.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.2/LocalMangaReader-v2.2.apk) | [v2.2 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.2)：书库置顶与阅读状态筛选、拼音首字母搜索、继续阅读条、阅读设置面板（亮度/背景色/方向/淡入/点击分区）、书签、存储占用 |
 | v2.1 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `d5509926…578fff1`（306,663 字节） | [LocalMangaReader-v2.1.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.1/LocalMangaReader-v2.1.apk) | [v2.1 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.1)：搜索书名、复制书名、2 列大封面宫格与大列表、移除导入图片入口 |

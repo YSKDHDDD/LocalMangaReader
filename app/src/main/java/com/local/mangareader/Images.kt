@@ -10,7 +10,9 @@ import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
 import android.widget.ImageView
-import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** 只读图片尺寸，不解码像素 */
 fun readBounds(ctx: Context, uri: Uri): IntArray? {
@@ -144,12 +146,34 @@ fun decodeThumb(ctx: Context, uri: Uri, reqW: Int, reqH: Int, maxBytes: Int): Bi
     }
 }
 
-/** 书库封面：内存缓存 + 小尺寸采样解码 */
+/** 书库封面：内存缓存 + 小尺寸采样解码 + 解码调度（后进先出、滑动时暂停） */
 object Covers {
     private val cache = object : LruCache<String, Bitmap>(20 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
     private val main = Handler(Looper.getMainLooper())
+
+    /** 一次封面解码请求：只弱引用 ImageView，视图被回收/复用时不阻止 GC，也不浪费解码 */
+    private class Request(
+        val key: String,
+        val view: WeakReference<ImageView>,
+        val ctx: Context,
+        val uri: Uri,
+        val reqW: Int,
+        val maxBytes: Int,
+        val gen: Int
+    )
+
+    private val lock = ReentrantLock()
+    private val cond = lock.newCondition()
+    /** 待解码队列：新请求从尾部入队，工作线程也从尾部取，实现后进先出（最近需要显示的封面先解） */
+    private val pending = ArrayDeque<Request>()
+    private var paused = false
+    private var workerStarted = false
+    /** 每次清理缓存自增，丢弃清理前排队/进行中的旧请求 */
+    private var generation = 0
+
+    private const val MAX_PENDING = 80
 
     /** 当前缓存的封面张数与占用内存（字节） */
     fun stats(): Pair<Int, Long> {
@@ -159,9 +183,25 @@ object Covers {
         return Pair(snap.size, bytes)
     }
 
-    /** 清空内存封面缓存；下次显示时按需重新解码 */
+    /** 清空内存封面缓存与待解码队列；下次显示时按需重新解码 */
     fun clear() {
         cache.evictAll()
+        lock.withLock {
+            generation++
+            pending.clear()
+        }
+    }
+
+    /**
+     * 列表滑动中暂停解码新封面，停下后继续；正在解的一张会自然完成。
+     * 配合后进先出队列：快速滑动时不抢 CPU/内存，停下来的位置优先解码。
+     */
+    fun setPaused(value: Boolean) {
+        lock.withLock {
+            if (paused == value) return
+            paused = value
+            if (!value) cond.signalAll()
+        }
     }
 
     /** maxBytes 是解码后的位图内存上限：宫格封面显示更大，可传更大的上限换取清晰度 */
@@ -176,13 +216,57 @@ object Covers {
         }
         iv.setImageDrawable(null)
         val appCtx = ctx.applicationContext
-        (appCtx as App).io.launch {
-            val bmp = decodeScaled(appCtx, uri, reqW, maxBytes)
-            main.post {
-                if (iv.tag == uri && bmp != null) {
-                    cache.put(key, bmp)
-                    iv.setImageBitmap(bmp)
+        lock.withLock {
+            ensureWorkerLocked()
+            pending.addLast(Request(key, WeakReference(iv), appCtx, uri, reqW, maxBytes, generation))
+            while (pending.size > MAX_PENDING) pending.removeFirst()
+            cond.signalAll()
+        }
+    }
+
+    /** 调用方需持有 lock；封面解码线程只用一个，避免快速滑动时同时解很多张大图 */
+    private fun ensureWorkerLocked() {
+        if (workerStarted) return
+        workerStarted = true
+        Thread({ workerLoop() }, "cover-decoder").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun workerLoop() {
+        while (true) {
+            val req = try {
+                lock.withLock {
+                    while (paused || pending.isEmpty()) cond.await()
+                    pending.removeLast()
                 }
+            } catch (e: InterruptedException) {
+                return
+            }
+            try {
+                run(req)
+            } catch (_: Throwable) {
+                // 单张封面的异常不能让解码线程退出
+            }
+        }
+    }
+
+    private fun run(req: Request) {
+        if (req.gen != lock.withLock { generation }) return
+        val iv = req.view.get() ?: return
+        // 视图已经复用/换成别的书时不浪费解码；主线程设图前还会再确认一次
+        if (iv.tag != req.uri) return
+        val hit = cache.get(req.key)
+        if (hit != null) {
+            main.post { if (iv.tag == req.uri) iv.setImageBitmap(hit) }
+            return
+        }
+        val bmp = decodeScaled(req.ctx, req.uri, req.reqW, req.maxBytes) ?: return
+        main.post {
+            if (req.gen == lock.withLock { generation } && iv.tag == req.uri) {
+                cache.put(req.key, bmp)
+                iv.setImageBitmap(bmp)
             }
         }
     }

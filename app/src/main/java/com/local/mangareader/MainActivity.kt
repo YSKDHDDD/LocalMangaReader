@@ -26,6 +26,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -64,16 +65,30 @@ class MainActivity : ComponentActivity() {
     private lateinit var continueWrap: View
     private lateinit var continueBox: LinearLayout
     private lateinit var emptyView: View
-    private lateinit var bottomBar: View
-    private lateinit var subtitle: TextView
-    private lateinit var sortBtn: TextView
-    private lateinit var viewBtn: TextView
+    private lateinit var btnSearch: ImageView
+    private lateinit var btnSort: ImageView
+    private lateinit var fab: ImageView
     private lateinit var searchWrap: View
     private lateinit var searchInput: EditText
     private lateinit var searchClear: ImageView
+    private lateinit var filterBox: LinearLayout
+    private lateinit var statusRow: LinearLayout
     private lateinit var chipScroll: HorizontalScrollView
     private lateinit var chipBox: LinearLayout
+    private lateinit var resultRow: View
+    private lateinit var resultText: TextView
     private lateinit var filterEmpty: TextView
+    private lateinit var shelfView: View
+    private lateinit var recentView: View
+    private lateinit var mineView: View
+    private lateinit var recentBox: LinearLayout
+    private lateinit var recentEmpty: TextView
+    private lateinit var mineStorage: TextView
+    private lateinit var privacySwitch: PillSwitch
+    private lateinit var navIcons: List<ImageView>
+    private lateinit var navLabels: List<TextView>
+    /** 当前分区：书架 / 最近 / 我的 */
+    private var tab: Int = TAB_SHELF
     private var catDialog: AlertDialog? = null
 
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -112,50 +127,45 @@ class MainActivity : ComponentActivity() {
             insets
         }
 
+        val mainCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(mainCol, FrameLayout.LayoutParams(MP, MP))
+        val host = FrameLayout(this)
+        mainCol.addView(host, lp(MP, 0, 1f))
+
+        // ---------- 书架 ----------
+        val shelf = FrameLayout(this)
+        shelfView = shelf
+        host.addView(shelf, FrameLayout.LayoutParams(MP, MP))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(col, FrameLayout.LayoutParams(MP, MP))
+        shelf.addView(col, FrameLayout.LayoutParams(MP, MP))
 
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(14), dp(16), dp(2))
+            setPadding(dp(20), dp(12), dp(14), dp(4))
         }
-        top.addView(AppLogoView(this), lp(dp(34), dp(34)).apply { marginEnd = dp(10) })
-        top.addView(tv("本地漫画", 22f, C.text, true), lp(0, WC, 1f))
-        sortBtn = tv("名称排序", 12.5f, C.accent, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(11), dp(8), dp(11), dp(8))
-            background = rippleRoundBg(C.surface, 14, C.line, 1)
-            setOnClickListener { toggleSort() }
+        top.addView(AppLogoView(this), lp(dp(30), dp(30)).apply { marginEnd = dp(10) })
+        top.addView(tv("书架", 22f, C.text, true), lp(0, WC, 1f))
+        fun topIcon(icon: Int, desc: String, onClick: () -> Unit): ImageView = ImageView(this).apply {
+            setImageResource(icon)
+            imageTintList = ColorStateList.valueOf(C.text)
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            background = rippleRoundBg(C.surface, 18, C.line, 1)
+            contentDescription = desc
+            clipToOutline = true
+            setOnClickListener { onClick() }
         }
-        top.addView(sortBtn, lp(WC, WC).apply { marginStart = dp(8) })
-        viewBtn = tv("封面", 12.5f, C.text, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(11), dp(8), dp(11), dp(8))
-            background = rippleRoundBg(C.surface, 14, C.line, 1)
-            setOnClickListener { toggleViewMode() }
-        }
-        top.addView(viewBtn, lp(WC, WC).apply { marginStart = dp(8) })
-        val settings = tv("设置", 12.5f, C.text, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(11), dp(8), dp(11), dp(8))
-            background = rippleRoundBg(C.surface, 14, C.line, 1)
-            setOnClickListener { showSettings() }
-        }
-        top.addView(settings, lp(WC, WC).apply { marginStart = dp(8) })
+        btnSearch = topIcon(R.drawable.ic_search, "搜索") { setSearchOpen(searchWrap.visibility != View.VISIBLE) }
+        top.addView(btnSearch, lp(dp(36), dp(36)).apply { marginStart = dp(8) })
+        btnSort = topIcon(R.drawable.ic_sort, "排序与显示") { showSortViewSheet() }
+        top.addView(btnSort, lp(dp(36), dp(36)).apply { marginStart = dp(8) })
         col.addView(top, lp(MP, WC))
 
-        subtitle = tv("仅本机 · 无网络 · 无分享", 12f, C.dim).apply {
-            setPadding(dp(64), dp(0), dp(16), dp(6))
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        col.addView(subtitle, lp(MP, WC))
-
-        // 搜索栏：圆角搜索框，输入即按书名筛选（空格分词，需全部命中）
+        // 搜索栏：默认收起，点顶部搜索图标展开；输入即按书名或拼音首字母筛选（空格分词，需全部命中）
         val searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(2), dp(16), dp(8))
+            visibility = View.GONE
         }
         val searchPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -213,18 +223,63 @@ class MainActivity : ComponentActivity() {
         searchWrap = searchRow
         col.addView(searchRow, lp(MP, WC))
 
-        // 分类筛选条：全部 / 未分类 / 各分类 / ＋ 分类
+        // 筛选区：上行是阅读状态标签页（全部 / 未读 / 在读 / 已读完），下行是分类标签条 + 固定的「＋」新建分类
+        filterBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(0), dp(12), dp(0))
+        }
+        filterBox.addView(statusRow, lp(MP, WC))
+        val catRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(6))
+        }
         chipScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
-            visibility = View.GONE
         }
         chipBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(16), dp(2), dp(16), dp(8))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(6), 0)
         }
         chipScroll.addView(chipBox, FrameLayout.LayoutParams(WC, WC))
-        col.addView(chipScroll, lp(MP, WC))
+        catRow.addView(chipScroll, lp(0, WC, 1f))
+        val addCat = ImageView(this).apply {
+            setImageResource(R.drawable.ic_add)
+            imageTintList = ColorStateList.valueOf(C.accent)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = rippleRoundBg(C.surface, 15, C.line, 1)
+            contentDescription = "新建分类"
+            setOnClickListener { showCategoryManager() }
+        }
+        catRow.addView(addCat, lp(dp(32), dp(30)).apply { marginStart = dp(2); marginEnd = dp(14) })
+        filterBox.addView(catRow, lp(MP, WC))
+        col.addView(filterBox, lp(MP, WC))
+
+        // 有筛选或搜索时才出现的结果行：找到 N 册 · 条件… + 一键清除
+        val resRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(2), dp(12), dp(6))
+            visibility = View.GONE
+        }
+        resultText = tv("", 12f, C.dim).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        resRow.addView(resultText, lp(0, WC, 1f))
+        resRow.addView(tv("清除筛选", 12f, C.accent, true).apply {
+            setPadding(dp(12), dp(6), dp(6), dp(6))
+            rippleBackground()
+            setOnClickListener { clearFilters() }
+        })
+        resultRow = resRow
+        col.addView(resRow, lp(MP, WC))
 
         val content = FrameLayout(this)
         col.addView(content, lp(MP, 0, 1f))
@@ -260,6 +315,12 @@ class MainActivity : ComponentActivity() {
             itemAnimator = null
             overScrollMode = View.OVER_SCROLL_NEVER
         }
+        // 滑动时暂停封面解码，停下后按后进先出优先解当前可见的封面（D3）
+        list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                Covers.setPaused(newState != RecyclerView.SCROLL_STATE_IDLE)
+            }
+        })
         contentCol.addView(list, lp(MP, 0, 1f))
 
         emptyView = buildEmpty()
@@ -273,55 +334,275 @@ class MainActivity : ComponentActivity() {
         }
         content.addView(filterEmpty, FrameLayout.LayoutParams(MP, MP))
 
-        // 底部导入栏：悬浮圆角托盘，中间为主操作
-        val dockWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(2), dp(12), dp(10))
+        // 悬浮导入按钮：点开底部弹层选择文件夹或压缩包
+        fab = ImageView(this).apply {
+            setImageResource(R.drawable.ic_add)
+            imageTintList = ColorStateList.valueOf(C.onAccent)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = rippleRoundBg(C.accent, 27, null, 1, 0x33000000)
+            elevation = dpF(4)
+            contentDescription = "导入漫画"
+            clipToOutline = true
+            setOnClickListener { showImportSheet() }
         }
-        val bar = LinearLayout(this).apply {
+        shelf.addView(fab, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(0, 0, dp(16), dp(16))
+        })
+
+        // ---------- 最近 ----------
+        val recent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        recentView = recent
+        host.addView(recent, FrameLayout.LayoutParams(MP, MP))
+        recent.addView(tv("最近", 22f, C.text, true).apply { setPadding(dp(20), dp(16), dp(20), dp(2)) }, lp(MP, WC))
+        recent.addView(
+            tv("读过的漫画按最近阅读时间排列", 12f, C.dim).apply { setPadding(dp(20), dp(0), dp(20), dp(10)) },
+            lp(MP, WC)
+        )
+        val recentFrame = FrameLayout(this)
+        recent.addView(recentFrame, lp(MP, 0, 1f))
+        recentBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(2), 0, dp(16))
+        }
+        val recentScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            addView(recentBox, ViewGroup.LayoutParams(MP, WC))
+        }
+        recentFrame.addView(recentScroll, FrameLayout.LayoutParams(MP, MP))
+        recentEmpty = tv("还没有阅读记录\n在书架打开一本漫画，这里会按时间列出最近读过的", 13.5f, C.dim).apply {
+            gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.45f)
+            visibility = View.GONE
+        }
+        recentFrame.addView(recentEmpty, FrameLayout.LayoutParams(MP, MP))
+
+        // ---------- 我的 ----------
+        val mine = ScrollView(this).apply {
+            visibility = View.GONE
+            isVerticalScrollBarEnabled = false
+        }
+        mineView = mine
+        host.addView(mine, FrameLayout.LayoutParams(MP, MP))
+        val mineCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(24))
+        }
+        mine.addView(mineCol, ViewGroup.LayoutParams(MP, WC))
+        mineCol.addView(tv("我的", 22f, C.text, true).apply { setPadding(dp(20), dp(16), dp(20), dp(2)) }, lp(MP, WC))
+        mineCol.addView(
+            tv("本地漫画 · 仅本机 · 无网络 · 无分享", 12f, C.dim).apply { setPadding(dp(20), dp(0), dp(20), dp(10)) },
+            lp(MP, WC)
+        )
+        fun card(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(C.surface, 18, C.line, 1)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        fun addCard(v: View) {
+            mineCol.addView(v, lp(MP, WC).apply { setMargins(dp(16), dp(5), dp(16), dp(5)) })
+        }
+        val privacyCard = card()
+        val prow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundBg(C.surface, 22, C.line, 1)
-            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        fun dockBtn(text: String, primary: Boolean, onClick: () -> Unit): TextView =
-            tv(text, 13.5f, if (primary) C.onAccent else C.text, true).apply {
-                gravity = Gravity.CENTER
-                background = if (primary) rippleRoundBg(C.accent, 16, null, 1, 0x33000000)
-                else rippleRoundBg(0x00000000, 16, null, 1, 0x26FFFFFF)
-                setOnClickListener { onClick() }
+        val ptexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        ptexts.addView(tv("隐私模式", 15f, C.text, true))
+        ptexts.addView(
+            tv("禁止截屏和录屏；在最近任务里，这个 App 的预览会显示为空白。", 12f, C.dim).apply {
+                setLineSpacing(0f, 1.35f)
+                setPadding(0, dp(6), dp(12), 0)
             }
-        bar.addView(dockBtn("导入文件夹", false) { pickFolder.launch(null) }, lp(0, dp(46), 1f))
-        bar.addView(dockBtn("导入压缩包", true) { pickZips.launch(arrayOf("*/*")) }, lp(0, dp(46), 1f).apply { marginStart = dp(6) })
-        dockWrap.addView(bar, lp(MP, WC))
-        bottomBar = dockWrap
-        col.addView(dockWrap, lp(MP, WC))
+        )
+        prow.addView(ptexts, lp(0, WC, 1f))
+        privacySwitch = PillSwitch(this).apply {
+            setChecked(app.privacyMode, false)
+            onCheckedChange = { v ->
+                app.privacyMode = v
+                applyPrivacy()
+            }
+        }
+        prow.addView(privacySwitch, lp(dp(48), dp(28)).apply { marginStart = dp(8) })
+        privacyCard.addView(prow, lp(MP, WC))
+        addCard(privacyCard)
+
+        val storageCard = card()
+        storageCard.addView(tv("存储占用", 15f, C.text, true))
+        mineStorage = tv("正在统计…", 13f, C.dim).apply {
+            setLineSpacing(0f, 1.55f)
+            setPadding(0, dp(8), 0, 0)
+        }
+        storageCard.addView(mineStorage, lp(MP, WC))
+        val sa = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        sa.addView(pillAction("刷新统计", C.text) { refreshStorage(mineStorage) })
+        sa.addView(
+            pillAction("清理封面缓存", C.accent) {
+                Covers.clear()
+                refreshStorage(mineStorage)
+                Toast.makeText(this@MainActivity, "已清理封面缓存，下次显示时重新加载", Toast.LENGTH_SHORT).show()
+            },
+            lp(WC, WC).apply { marginStart = dp(8) }
+        )
+        storageCard.addView(sa, lp(MP, WC))
+        addCard(storageCard)
+
+        val toolsCard = card()
+        toolsCard.setPadding(dp(8), dp(4), dp(8), dp(4))
+        fun toolRow(icon: Int, text: String, onClick: () -> Unit): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(14), dp(8), dp(14))
+            background = rippleRoundBg(0x00000000, 12, null, 1, 0x1FFFFFFF)
+            setOnClickListener { onClick() }
+            addView(ImageView(context).apply {
+                setImageResource(icon)
+                imageTintList = ColorStateList.valueOf(C.accent)
+            }, lp(dp(22), dp(22)))
+            addView(tv(text, 15f, C.text, true).apply { setPadding(dp(12), 0, 0, 0) }, lp(0, WC, 1f))
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_chevron_right)
+                imageTintList = ColorStateList.valueOf(C.dim)
+            }, lp(dp(20), dp(20)))
+        }
+        toolsCard.addView(toolRow(R.drawable.ic_label, "分类管理") { showCategoryManager() }, lp(MP, WC))
+        toolsCard.addView(
+            View(this).apply { setBackgroundColor(C.line) },
+            lp(MP, dp(1)).apply { setMargins(dp(10), 0, dp(10), 0) }
+        )
+        toolsCard.addView(toolRow(R.drawable.ic_folder, "导入漫画") { showImportSheet() }, lp(MP, WC))
+        addCard(toolsCard)
+
+        val aboutCard = card()
+        aboutCard.addView(tv("关于", 15f, C.text, true))
+        val ver = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+        aboutCard.addView(tv("本地漫画 v$ver", 13f, C.dim).apply { setPadding(0, dp(8), 0, 0) })
+        aboutCard.addView(
+            tv("仅本机 · 无网络 · 无分享。漫画、进度和封面都只保存在这台设备上。", 12f, C.dim).apply {
+                setLineSpacing(0f, 1.4f)
+                setPadding(0, dp(4), 0, 0)
+            }
+        )
+        addCard(aboutCard)
+
+        // ---------- 底部导航 ----------
+        mainCol.addView(View(this).apply { setBackgroundColor(C.line) }, lp(MP, dp(1)))
+        val navBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(C.bg)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        mainCol.addView(navBar, lp(MP, dp(56)))
+        val nIcons = ArrayList<ImageView>()
+        val nLabels = ArrayList<TextView>()
+        fun navItem(index: Int, icon: Int, label: String) {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = rippleRoundBg(0x00000000, 14, null, 1, 0x1AFFFFFF)
+                setOnClickListener { switchTab(index) }
+            }
+            val iv = ImageView(this).apply {
+                setImageResource(icon)
+                imageTintList = ColorStateList.valueOf(C.dim)
+            }
+            item.addView(iv, lp(dp(23), dp(23)))
+            val lt = tv(label, 11f, C.dim, true)
+            item.addView(lt, lp(WC, WC).apply { topMargin = dp(3) })
+            navBar.addView(item, lp(0, dp(48), 1f))
+            nIcons.add(iv)
+            nLabels.add(lt)
+        }
+        navItem(TAB_SHELF, R.drawable.ic_shelf, "书架")
+        navItem(TAB_RECENT, R.drawable.ic_clock, "最近")
+        navItem(TAB_MINE, R.drawable.ic_person, "我的")
+        navIcons = nIcons
+        navLabels = nLabels
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    tab == TAB_SHELF && searchWrap.visibility == View.VISIBLE -> setSearchOpen(false)
+                    tab != TAB_SHELF -> switchTab(TAB_SHELF)
+                    else -> finish()
+                }
+            }
+        })
 
         applyLayoutMode()
+        paintNav()
     }
 
-    /** 按偏好设置书库为封面宫格或列表，并同步切换按钮文案 */
+    /** 按偏好设置书库为封面宫格或列表 */
     private fun applyLayoutMode() {
         val grid = app.libraryGrid
         if (grid) {
             list.layoutManager = GridLayoutManager(this, 2)
             list.adapter = gridAdapter
-            list.setPadding(dp(12), dp(2), dp(12), dp(16))
+            list.setPadding(dp(12), dp(2), dp(12), dp(84))
         } else {
             list.layoutManager = LinearLayoutManager(this)
             list.adapter = listAdapter
-            list.setPadding(0, dp(2), 0, dp(12))
+            list.setPadding(0, dp(2), 0, dp(78))
         }
-        if (::viewBtn.isInitialized) viewBtn.text = if (grid) "封面" else "列表"
     }
 
-    /** 封面宫格 / 列表 切换，尽量停在原来看到的位置 */
-    private fun toggleViewMode() {
-        val first = (list.layoutManager as? LinearLayoutManager)?.findFirstVisibleItemPosition() ?: 0
-        app.libraryGrid = !app.libraryGrid
-        applyLayoutMode()
-        if (books.isNotEmpty()) {
-            list.scrollToPosition(first.coerceIn(0, books.size - 1))
+    // ---------- 分区切换（书架 / 最近 / 我的） ----------
+
+    private fun switchTab(t: Int) {
+        if (tab == t) return
+        hideKeyboard()
+        tab = t
+        shelfView.visibility = if (t == TAB_SHELF) View.VISIBLE else View.GONE
+        recentView.visibility = if (t == TAB_RECENT) View.VISIBLE else View.GONE
+        mineView.visibility = if (t == TAB_MINE) View.VISIBLE else View.GONE
+        paintNav()
+        if (t == TAB_RECENT) rebuildRecent()
+        if (t == TAB_MINE) refreshStorage(mineStorage)
+    }
+
+    private fun paintNav() {
+        if (!::navIcons.isInitialized) return
+        for (i in navIcons.indices) {
+            val on = i == tab
+            val color = if (on) C.accent else C.dim
+            navIcons[i].imageTintList = ColorStateList.valueOf(color)
+            navLabels[i].setTextColor(color)
+        }
+    }
+
+    // ---------- 搜索展开与清除筛选 ----------
+
+    private fun setSearchOpen(open: Boolean) {
+        if (open) {
+            searchWrap.visibility = View.VISIBLE
+            searchInput.requestFocus()
+            searchInput.post {
+                getSystemService(InputMethodManager::class.java)?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+            }
+        } else {
+            hideKeyboard()
+            if (searchWrap.visibility == View.VISIBLE) searchWrap.visibility = View.GONE
+            if (searchInput.text.isNotEmpty()) searchInput.setText("") else if (query.isNotEmpty()) {
+                query = ""
+                applyViewState()
+            }
+        }
+    }
+
+    private fun clearFilters() {
+        statusFilter = STATUS_ALL
+        filter = FILTER_ALL
+        if (searchInput.text.isNotEmpty()) searchInput.setText("") else {
+            query = ""
+            applyViewState()
         }
     }
 
@@ -333,6 +614,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         applyPrivacy()
         loadBooks()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // 离开书库时恢复封面解码，避免停在「滑动暂停」状态
+        Covers.setPaused(false)
     }
 
     private fun applyPrivacy() {
@@ -396,16 +683,7 @@ class MainActivity : ComponentActivity() {
         if (filter == FILTER_UNCATEGORIZED && categories.isEmpty()) filter = FILTER_ALL
         if (filter >= 0 && categories.none { it.id == filter }) filter = FILTER_ALL
         applyViewState()
-    }
-
-    private fun toggleSort() {
-        app.sortByName = !app.sortByName
-        applyViewState()
-        Toast.makeText(
-            this,
-            if (app.sortByName) "已按漫画名称排序" else "已按最近阅读排序",
-            Toast.LENGTH_SHORT
-        ).show()
+        if (tab == TAB_RECENT) rebuildRecent()
     }
 
     private fun setFilter(f: Long) {
@@ -414,33 +692,96 @@ class MainActivity : ComponentActivity() {
         applyViewState()
     }
 
+    /** 搜索关键词分词：空查询返回空列表 */
+    private fun viewTokens(): List<String> {
+        val q = query.trim()
+        return if (q.isEmpty()) emptyList() else q.split(WHITESPACE)
+    }
+
+    /** 书名或拼音首字母是否命中全部关键词 */
+    private fun matchesTokens(b: Book, tokens: List<String>): Boolean {
+        if (tokens.isEmpty()) return true
+        var py: String? = null
+        return tokens.all { tok ->
+            if (b.title.contains(tok, ignoreCase = true)) {
+                true
+            } else {
+                if (py == null) py = pinyinCache.getOrPut(b.title) { Pinyin.initials(b.title) }
+                py!!.contains(tok.lowercase())
+            }
+        }
+    }
+
+    /** 一本书是否属于指定分类筛选（FILTER_ALL / FILTER_UNCATEGORIZED / 分类 id） */
+    private fun inCategory(b: Book, f: Long): Boolean {
+        val ids = bookCats[b.id]
+        return when (f) {
+            FILTER_ALL -> true
+            FILTER_UNCATEGORIZED -> ids.isNullOrEmpty()
+            else -> ids != null && ids.contains(f)
+        }
+    }
+
+    /** 一本书是否满足当前分类筛选、阅读状态筛选与搜索关键词（不管排序） */
+    private fun matchesView(b: Book, tokens: List<String> = viewTokens()): Boolean =
+        inCategory(b, filter) &&
+            (statusFilter == STATUS_ALL || statusOf(b) == statusFilter) &&
+            matchesTokens(b, tokens)
+
+    /**
+     * 联动计数（状态标签页用）：在当前分类 + 搜索词范围内，各阅读状态的册数。
+     * STATUS_ALL 为当前范围总数，其余按状态统计，保证数字等于点下去看到的册数。
+     */
+    private fun countByStatus(status: Int): Int {
+        val tokens = viewTokens()
+        return allBooks.count { b ->
+            inCategory(b, filter) && matchesTokens(b, tokens) &&
+                (status == STATUS_ALL || statusOf(b) == status)
+        }
+    }
+
+    /** 联动计数（分类标签用）：在当前阅读状态 + 搜索词范围内，指定分类的册数 */
+    private fun countByCategory(f: Long): Int {
+        val tokens = viewTokens()
+        return allBooks.count { b ->
+            inCategory(b, f) && matchesTokens(b, tokens) &&
+                (statusFilter == STATUS_ALL || statusOf(b) == statusFilter)
+        }
+    }
+
+    /** 是否显示顶部「继续阅读」条：只在全部、无搜索且无状态筛选时 */
+    private fun shouldShowContinue(): Boolean =
+        books.isNotEmpty() && query.trim().isEmpty() && filter == FILTER_ALL && statusFilter == STATUS_ALL
+
+    /** 更新筛选结果行：只有搜索或筛选生效时才出现，写明条件与结果数，并带「清除筛选」 */
+    private fun updateSubtitle() {
+        val none = allBooks.isEmpty()
+        val q = query.trim()
+        val active = !none && (q.isNotEmpty() || filter != FILTER_ALL || statusFilter != STATUS_ALL)
+        resultRow.visibility = if (active) View.VISIBLE else View.GONE
+        if (!active) return
+        val parts = ArrayList<String>()
+        when (statusFilter) {
+            STATUS_UNREAD -> parts.add("未读")
+            STATUS_READING -> parts.add("在读")
+            STATUS_FINISHED -> parts.add("已读完")
+        }
+        when (filter) {
+            FILTER_ALL -> {}
+            FILTER_UNCATEGORIZED -> parts.add("未分类")
+            else -> categories.firstOrNull { it.id == filter }?.let { parts.add(it.name) }
+        }
+        if (q.isNotEmpty()) parts.add("搜索「$q」")
+        resultText.text = "找到 ${books.size} 册" + if (parts.isEmpty()) "" else " · " + parts.joinToString(" · ")
+    }
+
     /** 依据分类筛选、阅读状态、搜索关键词（空格分词，书名或拼音首字母需命中全部关键词）与排序方式重新计算展示列表 */
     private fun applyViewState() {
         val q = query.trim()
-        val tokens = if (q.isEmpty()) emptyList() else q.split(WHITESPACE)
+        val tokens = viewTokens()
         books.clear()
         for (b in allBooks) {
-            val ids = bookCats[b.id]
-            val inCategory = when (filter) {
-                FILTER_ALL -> true
-                FILTER_UNCATEGORIZED -> ids.isNullOrEmpty()
-                else -> ids != null && ids.contains(filter)
-            }
-            if (!inCategory) continue
-            if (statusFilter != STATUS_ALL && statusOf(b) != statusFilter) continue
-            if (tokens.isNotEmpty()) {
-                var py: String? = null
-                val ok = tokens.all { tok ->
-                    if (b.title.contains(tok, ignoreCase = true)) {
-                        true
-                    } else {
-                        if (py == null) py = pinyinCache.getOrPut(b.title) { Pinyin.initials(b.title) }
-                        py!!.contains(tok.lowercase())
-                    }
-                }
-                if (!ok) continue
-            }
-            books.add(b)
+            if (matchesView(b, tokens)) books.add(b)
         }
         // 置顶的书始终排在最前，组内再按当前排序方式
         if (app.sortByName) {
@@ -456,30 +797,24 @@ class MainActivity : ComponentActivity() {
 
         val none = allBooks.isEmpty()
         emptyView.visibility = if (none) View.VISIBLE else View.GONE
-        bottomBar.visibility = if (none) View.GONE else View.VISIBLE
-        searchWrap.visibility = if (none) View.GONE else View.VISIBLE
-        chipScroll.visibility = if (none) View.GONE else View.VISIBLE
+        if (none) searchWrap.visibility = View.GONE
+        btnSearch.visibility = if (none) View.GONE else View.VISIBLE
+        btnSort.visibility = if (none) View.GONE else View.VISIBLE
+        fab.visibility = if (none) View.GONE else View.VISIBLE
+        filterBox.visibility = if (none) View.GONE else View.VISIBLE
         list.visibility = if (none || books.isEmpty()) View.GONE else View.VISIBLE
         val filteredOut = !none && books.isEmpty()
         filterEmpty.visibility = if (filteredOut) View.VISIBLE else View.GONE
         if (filteredOut) {
             filterEmpty.text = when {
                 q.isNotEmpty() -> "没有找到「$q」\n换个关键词试试，或切换分类"
-                statusFilter != STATUS_ALL -> "这个状态下还没有漫画\n再点一下选中的状态可以取消筛选"
+                statusFilter != STATUS_ALL -> "这个状态下还没有漫画\n换个状态标签或分类试试"
                 else -> "这个分类里还没有漫画\n长按书库里的漫画 → 设置分类"
             }
         }
         // 只在「全部」且没有搜索/状态筛选时显示继续阅读条，避免和筛选结果抢空间
-        val showContinue = !none && books.isNotEmpty() && q.isEmpty() &&
-            filter == FILTER_ALL && statusFilter == STATUS_ALL
-        rebuildContinue(showContinue)
-        subtitle.text = when {
-            none -> "仅本机 · 无网络 · 无分享"
-            books.size != allBooks.size -> "找到 ${books.size} 册 · 共 ${allBooks.size} 册"
-            else -> "共 ${allBooks.size} 册 · 仅本机 · 无网络 · 无分享"
-        }
-        sortBtn.text = if (app.sortByName) "名称排序" else "最近阅读"
-        sortBtn.setTextColor(if (app.sortByName) C.accent else C.dim)
+        rebuildContinue(!none && shouldShowContinue())
+        updateSubtitle()
     }
 
     /** 最近读过的 2~3 本：封面 + 书名 + 进度，点一下直接回到上次位置 */
@@ -541,54 +876,61 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun rebuildChips() {
+        statusRow.removeAllViews()
         chipBox.removeAllViews()
-        fun addChip(text: String, selected: Boolean, highlight: Boolean = false, onClick: () -> Unit) {
-            val t = tv(
-                text, 13f,
-                if (selected) C.onAccent else if (highlight) C.accent else C.text,
-                selected || highlight
-            ).apply {
+
+        // 关联合计的状态标签页：4 个等宽标签，选中为琥珀文字 + 底部短下划线；计数限定在当前分类与搜索词范围内
+        val tabs = arrayOf(
+            Triple(STATUS_ALL, "全部", countByStatus(STATUS_ALL)),
+            Triple(STATUS_UNREAD, "未读", countByStatus(STATUS_UNREAD)),
+            Triple(STATUS_READING, "在读", countByStatus(STATUS_READING)),
+            Triple(STATUS_FINISHED, "已读完", countByStatus(STATUS_FINISHED))
+        )
+        for ((st, name, n) in tabs) {
+            val sel = statusFilter == st
+            val tab = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(5), 0, 0)
+                background = rippleRoundBg(0x00000000, 10, null, 1, 0x1FFFFFFF)
+                setOnClickListener {
+                    if (statusFilter != st) {
+                        statusFilter = st
+                        applyViewState()
+                    }
+                }
+            }
+            tab.addView(tv("$name $n", 12.5f, if (sel) C.accent else C.dim, sel))
+            tab.addView(
+                View(this).apply { background = roundBg(if (sel) C.accent else 0x00000000, 1.5f) },
+                lp(dp(18), dp(3)).apply { topMargin = dp(5) }
+            )
+            statusRow.addView(tab, lp(0, WC, 1f))
+        }
+
+        // 分类胶囊：计数限定在当前阅读状态与搜索词范围内；选中为实心琥珀
+        fun addChip(text: String, selected: Boolean, onClick: () -> Unit) {
+            val t = tv(text, 12.5f, if (selected) C.onAccent else C.text, selected).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(14), dp(8), dp(14), dp(8))
+                maxLines = 1
+                setPadding(dp(12), 0, dp(12), 0)
                 background = if (selected) rippleRoundBg(C.accent, 15, null, 1, 0x33000000)
                 else rippleRoundBg(C.surface, 15, C.line, 1)
                 setOnClickListener { onClick() }
             }
-            chipBox.addView(t, lp(WC, WC).apply { marginEnd = dp(8) })
+            chipBox.addView(t, lp(WC, dp(30)).apply { marginEnd = dp(6) })
         }
-        // 阅读状态筛选（描边高亮，可再点一次取消），与分类筛选叠加生效
-        fun addStatusChip(text: String, status: Int) {
-            val n = allBooks.count { statusOf(it) == status }
-            val sel = statusFilter == status
-            val t = tv("$text $n", 13f, if (sel) C.accent else C.dim, sel).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-                background = if (sel) rippleRoundBg(0x26F2B450, 15, C.accent, 1, 0x40F2B450)
-                else rippleRoundBg(0x00000000, 15, C.line, 1)
-                setOnClickListener {
-                    statusFilter = if (statusFilter == status) STATUS_ALL else status
-                    applyViewState()
-                }
-            }
-            chipBox.addView(t, lp(WC, WC).apply { marginEnd = dp(6) })
-        }
-        addStatusChip("未读", STATUS_UNREAD)
-        addStatusChip("在读", STATUS_READING)
-        addStatusChip("已读完", STATUS_FINISHED)
-        chipBox.addView(View(this).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(dp(1), dp(16)).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            marginEnd = dp(8)
-        })
-        addChip("全部 ${allBooks.size}", filter == FILTER_ALL) { setFilter(FILTER_ALL) }
+        addChip("全部分类 ${countByCategory(FILTER_ALL)}", filter == FILTER_ALL) { setFilter(FILTER_ALL) }
         if (categories.isNotEmpty()) {
-            val un = allBooks.count { bookCats[it.id].isNullOrEmpty() }
-            addChip("未分类 $un", filter == FILTER_UNCATEGORIZED) { setFilter(FILTER_UNCATEGORIZED) }
+            addChip("未分类 ${countByCategory(FILTER_UNCATEGORIZED)}", filter == FILTER_UNCATEGORIZED) {
+                setFilter(FILTER_UNCATEGORIZED)
+            }
             for (c in categories) {
-                val n = allBooks.count { bookCats[it.id]?.contains(c.id) == true }
-                addChip("${c.name} $n", filter == c.id) { setFilter(c.id) }
+                // 过长的分类名截断，避免把计数挤出胶囊
+                val name = if (c.name.length > 9) c.name.take(9) + "…" else c.name
+                addChip("$name ${countByCategory(c.id)}", filter == c.id) { setFilter(c.id) }
             }
         }
-        addChip("＋ 分类", false, highlight = true) { showCategoryManager() }
     }
 
     // ---------- 阅读状态与进度文案 ----------
@@ -659,15 +1001,58 @@ class MainActivity : ComponentActivity() {
         return (frac * 1000).toInt().coerceIn(0, 1000)
     }
 
+    /**
+     * 切换单册阅读方向：只改内存里的这一本并刷新对应一行（D6），不再整表重绑。
+     * 方向会影响阅读状态推导与阅读进度，所以同步刷新筛选标签计数与继续阅读条；
+     * 若在「未读 / 在读 / 已读完」筛选下切换后不再属于当前筛选，则退回整体重算。
+     */
     private fun setBookMode(bb: Book, m: Int) {
-        val nb = bb.copy(mode = m, modeManual = true)
         val ai = allBooks.indexOfFirst { it.id == bb.id }
+        val nb = bb.copy(mode = m, modeManual = true)
         if (ai >= 0) allBooks[ai] = nb
-        val bi = books.indexOfFirst { it.id == bb.id }
-        if (bi >= 0) books[bi] = nb
-        listAdapter.notifyDataSetChanged()
-        gridAdapter.notifyDataSetChanged()
         app.io.launch { app.db.setMode(bb.id, m) }
+        val bi = books.indexOfFirst { it.id == bb.id }
+        if (bi < 0) {
+            rebuildChips()
+            rebuildContinue(shouldShowContinue())
+            return
+        }
+        if (!matchesView(nb)) {
+            applyViewState()
+            return
+        }
+        books[bi] = nb
+        list.adapter?.notifyItemChanged(bi)
+        rebuildChips()
+        rebuildContinue(shouldShowContinue())
+    }
+
+    /**
+     * 一本书的分类归属变化后（D6）：更新内存映射与分类标签，只刷新对应的那一行。
+     * 若它不再属于当前分类筛选则只移除这一行（列表变空时再走整体重算）；有新分类时一并更新 categories。
+     */
+    private fun applyBookCategories(bookId: Long, ids: Set<Long>, cats: List<Category> = categories) {
+        categories = cats
+        bookCats = if (ids.isEmpty()) bookCats - bookId else bookCats + (bookId to ids)
+        val nb = allBooks.firstOrNull { it.id == bookId }
+        if (nb == null) {
+            loadBooks()
+            return
+        }
+        rebuildChips()
+        val pos = books.indexOfFirst { it.id == bookId }
+        if (matchesView(nb)) {
+            if (pos >= 0) {
+                books[pos] = nb
+                list.adapter?.notifyItemChanged(pos)
+            } else {
+                applyViewState()
+            }
+        } else if (pos >= 0) {
+            books.removeAt(pos)
+            list.adapter?.notifyItemRemoved(pos)
+            if (books.isEmpty()) applyViewState() else updateSubtitle()
+        }
     }
 
     /** 长按书籍：底部弹层里看封面、改阅读方向、设置分类或移出书库 */
@@ -831,8 +1216,12 @@ class MainActivity : ComponentActivity() {
         if (cats.isEmpty()) {
             promptNewCategory { newId ->
                 lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { app.db.setBookCategories(book.id, setOf(newId)) }
-                    reload()
+                    val newIds = setOf(newId)
+                    val fresh = withContext(Dispatchers.IO) {
+                        app.db.setBookCategories(book.id, newIds)
+                        app.db.listCategories()
+                    }
+                    applyBookCategories(book.id, newIds, fresh)
                     Toast.makeText(this@MainActivity, "已创建分类并加入", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -856,7 +1245,7 @@ class MainActivity : ComponentActivity() {
             d.dismiss()
             lifecycleScope.launch {
                 withContext(Dispatchers.IO) { app.db.setBookCategories(book.id, ids) }
-                reload()
+                applyBookCategories(book.id, ids)
                 Toast.makeText(this@MainActivity, if (ids.isEmpty()) "已清空分类" else "已保存分类", Toast.LENGTH_SHORT).show()
             }
         }
@@ -864,8 +1253,12 @@ class MainActivity : ComponentActivity() {
             d.dismiss()
             promptNewCategory { newId ->
                 lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { app.db.setBookCategories(book.id, current + newId) }
-                    reload()
+                    val newIds = current + newId
+                    val fresh = withContext(Dispatchers.IO) {
+                        app.db.setBookCategories(book.id, newIds)
+                        app.db.listCategories()
+                    }
+                    applyBookCategories(book.id, newIds, fresh)
                     showAssignDialog(book)
                 }
             }
@@ -1065,66 +1458,182 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showSettings() {
-        val box = dialogBox(this)
-        box.addView(dialogTitle(this, "设置"))
+    // ---------- 最近：阅读历史 ----------
+
+    /** 重建「最近」分区：按最近阅读时间倒序列出读过的书 */
+    private fun rebuildRecent() {
+        recentBox.removeAllViews()
+        val read = allBooks.filter { it.lastReadAt > 0 }.sortedByDescending { it.lastReadAt }
+        if (read.isEmpty()) {
+            recentEmpty.text = "还没有阅读记录\n在书架打开一本漫画，这里会按时间列出最近读过的"
+            recentEmpty.visibility = View.VISIBLE
+            return
+        }
+        recentEmpty.visibility = View.GONE
+        for (b in read) {
+            recentBox.addView(recentRow(b), lp(MP, WC).apply { setMargins(dp(16), dp(4), dp(16), dp(4)) })
+        }
+    }
+
+    private fun recentRow(b: Book): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(16), 0, dp(8))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rippleRoundBg(C.surface, 18, null, 1, 0x1AFFFFFF)
+            setOnClickListener { openReader(b) }
         }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(tv("隐私模式", 15f, C.text, true))
-        texts.addView(
-            tv("禁止截屏和录屏；在最近任务里，这个 App 的预览会显示为空白。", 12f, C.dim).apply {
-                setLineSpacing(0f, 1.35f)
-                setPadding(0, dp(6), dp(12), 0)
-            }
-        )
-        row.addView(texts, lp(0, WC, 1f))
-        val sw = PillSwitch(this).apply {
-            setChecked(app.privacyMode, false)
-            onCheckedChange = { v ->
-                app.privacyMode = v
-                applyPrivacy()
-            }
+        val coverBox = FrameLayout(this).apply { background = roundBg(C.surfaceHi, 12, C.line, 1) }
+        val cover = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = roundBg(C.surfaceHi, 11)
+            clipToOutline = true
         }
-        row.addView(sw, lp(dp(48), dp(28)).apply { marginStart = dp(8) })
-        box.addView(row, lp(MP, WC))
-
-        // 存储占用：数据库、私有副本、封面缓存，附清理封面缓存
-        box.addView(View(this).apply { setBackgroundColor(0xFF2A2E36.toInt()) }, lp(MP, dp(1)).apply {
-            topMargin = dp(8)
-            bottomMargin = dp(14)
+        coverBox.addView(cover, FrameLayout.LayoutParams(dp(54), dp(74), Gravity.CENTER))
+        row.addView(coverBox, lp(dp(56), dp(80)))
+        val mid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+        mid.addView(tv(b.title, 15.5f, C.text, true).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(0f, 1.15f)
         })
-        box.addView(tv("存储占用", 15f, C.text, true))
-        val storageText = tv("正在统计…", 13f, C.dim).apply {
-            setLineSpacing(0f, 1.55f)
-            setPadding(0, dp(8), 0, 0)
+        val st = statusOf(b)
+        val meta = when (st) {
+            STATUS_UNREAD -> ""
+            STATUS_FINISHED -> "已读完 · 共 ${b.pageCount} 页"
+            else -> "已读 ${progressPerMille(b) / 10}% · 还剩 ${remainingPages(b)} 页"
         }
-        box.addView(storageText, lp(MP, WC))
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, dp(2))
-        }
-        actions.addView(pillAction("刷新统计", C.text) { refreshStorage(storageText) })
-        actions.addView(
-            pillAction("清理封面缓存", C.accent) {
-                Covers.clear()
-                refreshStorage(storageText)
-                Toast.makeText(this@MainActivity, "已清理封面缓存，下次显示时重新加载", Toast.LENGTH_SHORT).show()
-            },
-            lp(WC, WC).apply { marginStart = dp(8) }
-        )
-        box.addView(actions, lp(MP, WC))
+        mid.addView(tv(listOf(meta, readAgo(b.lastReadAt)).filter { it.isNotEmpty() }.joinToString(" · "), 12.5f, C.dim).apply {
+            setPadding(0, dp(6), 0, 0)
+        })
+        val bar = ThinProgressView(this)
+        mid.addView(bar, lp(MP, dp(4)).apply { topMargin = dp(9) })
+        bar.fraction = progressPerMille(b) / 1000f
+        row.addView(mid, lp(0, WC, 1f))
+        b.coverDoc?.let { Covers.load(this, cover, Pages.uri(b.treeUri, it), 200) }
+        return row
+    }
 
-        val dialog = AlertDialog.Builder(this, R.style.AppDialog)
-            .setView(box)
-            .setPositiveButton("完成", null)
-            .create()
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(C.accent)
-        refreshStorage(storageText)
+    // ---------- 底部弹层：导入 / 排序与显示 ----------
+
+    /** 通用底部弹层：深色圆角底板 + 拖拽条 + 标题，内容由 build 追加 */
+    private fun showSheet(title: String, build: (LinearLayout, Dialog) -> Unit) {
+        val d = Dialog(this, R.style.AppBottomSheet)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(0xFF1B1E25.toInt())
+                cornerRadii = floatArrayOf(dpF(24), dpF(24), dpF(24), dpF(24), 0f, 0f, 0f, 0f)
+            }
+            setPadding(dp(20), dp(10), dp(20), dp(22))
+        }
+        sheet.addView(View(this).apply { background = roundBg(0xFF3A3F4A.toInt(), 2) }, lp(dp(38), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+        sheet.addView(tv(title, 16f, C.text, true).apply { setPadding(dp(2), dp(14), 0, dp(6)) }, lp(MP, WC))
+        build(sheet, d)
+        ViewCompat.setOnApplyWindowInsetsListener(sheet) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(dp(20), dp(10), dp(20), dp(22) + bars.bottom)
+            insets
+        }
+        d.setContentView(sheet)
+        d.show()
+        d.window?.apply {
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+        }
+    }
+
+    /** 导入入口：替代原先常驻底部的两颗大按钮，只在点「＋」时出现 */
+    private fun showImportSheet() {
+        showSheet("导入漫画") { sheet, d ->
+            fun row(icon: Int, title: String, sub: String, primary: Boolean, onClick: () -> Unit): LinearLayout =
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(6), dp(12), dp(6), dp(12))
+                    background = rippleRoundBg(if (primary) 0x1AF2B450 else 0x00000000, 14, null, 1, 0x1FFFFFFF)
+                    setOnClickListener { onClick() }
+                    addView(ImageView(context).apply {
+                        setImageResource(icon)
+                        imageTintList = ColorStateList.valueOf(if (primary) C.accent else C.text)
+                    }, lp(dp(24), dp(24)))
+                    val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                    texts.addView(tv(title, 15f, C.text, true))
+                    texts.addView(tv(sub, 12f, C.dim).apply { setPadding(0, dp(4), 0, 0) })
+                    addView(texts, lp(0, WC, 1f).apply { marginStart = dp(12) })
+                }
+            sheet.addView(row(R.drawable.ic_folder, "导入文件夹", "选择一个装有漫画图片的文件夹", false) {
+                d.dismiss()
+                pickFolder.launch(null)
+            }, lp(MP, WC))
+            sheet.addView(row(R.drawable.ic_archive, "导入压缩包", "支持 zip / cbz，解压副本只保存在应用私有目录", true) {
+                d.dismiss()
+                pickZips.launch(arrayOf("*/*"))
+            }, lp(MP, WC).apply { topMargin = dp(4) })
+            sheet.addView(
+                tv("所有内容只保存在本机，不会上传或外传。", 12f, C.dim).apply { setPadding(dp(6), dp(10), 0, 0) },
+                lp(MP, WC)
+            )
+        }
+    }
+
+    /** 排序方式与显示方式：顶部一颗图标按钮收拢原来的「名称排序 / 封面」两颗胶囊 */
+    private fun showSortViewSheet() {
+        showSheet("排序与显示") { sheet, _ ->
+            fun section(label: String) {
+                sheet.addView(tv(label, 12.5f, C.dim, true).apply { setPadding(dp(2), dp(12), 0, dp(8)) }, lp(MP, WC))
+            }
+            fun seg(names: Array<String>, current: Int, onPick: (Int) -> Unit): LinearLayout {
+                val box = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    background = roundBg(C.surfaceHi, 12)
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                }
+                var cur = current
+                val btns = names.map { name ->
+                    tv(name, 13.5f, C.dim, true).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(0, dp(11), 0, dp(11))
+                    }
+                }
+                fun paint() {
+                    btns.forEachIndexed { i, b ->
+                        b.background = if (i == cur) roundBg(C.accent, 9) else null
+                        b.setTextColor(if (i == cur) C.onAccent else C.dim)
+                    }
+                }
+                btns.forEachIndexed { i, b ->
+                    b.setOnClickListener {
+                        if (i != cur) {
+                            cur = i
+                            paint()
+                            onPick(i)
+                        }
+                    }
+                    box.addView(b, lp(0, WC, 1f))
+                }
+                paint()
+                return box
+            }
+            section("排序方式")
+            sheet.addView(seg(arrayOf("名称排序", "最近阅读"), if (app.sortByName) 0 else 1) { i ->
+                app.sortByName = i == 0
+                applyViewState()
+            }, lp(MP, WC))
+            section("显示方式")
+            sheet.addView(seg(arrayOf("封面宫格", "大列表"), if (app.libraryGrid) 0 else 1) { i ->
+                val first = (list.layoutManager as? LinearLayoutManager)?.findFirstVisibleItemPosition() ?: 0
+                app.libraryGrid = i == 0
+                applyLayoutMode()
+                if (books.isNotEmpty()) list.scrollToPosition(first.coerceIn(0, books.size - 1))
+            }, lp(MP, WC))
+        }
     }
 
     /** 统计书库数据库、私有副本目录与内存封面缓存，结果写到 storageText */
@@ -1263,13 +1772,7 @@ class MainActivity : ComponentActivity() {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
                 val bb = books[pos]
-                val m = if (bb.mode == MODE_VERTICAL) MODE_HORIZONTAL else MODE_VERTICAL
-                val nb = bb.copy(mode = m, modeManual = true)
-                books[pos] = nb
-                val ai = allBooks.indexOfFirst { it.id == bb.id }
-                if (ai >= 0) allBooks[ai] = nb
-                notifyItemChanged(pos)
-                app.io.launch { app.db.setMode(bb.id, m) }
+                setBookMode(bb, if (bb.mode == MODE_VERTICAL) MODE_HORIZONTAL else MODE_VERTICAL)
             }
         }
 
@@ -1407,3 +1910,8 @@ private const val STATUS_ALL = 0
 private const val STATUS_UNREAD = 1
 private const val STATUS_READING = 2
 private const val STATUS_FINISHED = 3
+
+/** 底部分区：书架 / 最近 / 我的 */
+private const val TAB_SHELF = 0
+private const val TAB_RECENT = 1
+private const val TAB_MINE = 2

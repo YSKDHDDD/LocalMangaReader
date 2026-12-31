@@ -19,8 +19,8 @@
 - 最低系统：Android 8.0（API 26），目标 API 35
 - 技术栈：Kotlin + 原生 View（无 Compose、无第三方 SDK、无统计/广告/网络库）
 - 体积：release 安装包约 **356 KB**
-- 当前版本：**v2.4**（`versionCode 16 / versionName 2.4`）
-- 安装包位置：`dist/本地漫画-v2.4-release.apk`（最新）、`dist/本地漫画-v2.3-release.apk`（仓库内只保留最新两个安装包）；v2.2、v2.1、v2.0、v1.9、v1.8、v1.7 的安装包保留在 GitHub Releases，可随时下载
+- 当前版本：**v2.5**（`versionCode 17 / versionName 2.5`）
+- 安装包位置：`dist/本地漫画-v2.5-release.apk`（最新）、`dist/本地漫画-v2.4-release.apk`（仓库内只保留最新两个安装包）；v2.3、v2.2、v2.1、v2.0、v1.9、v1.8、v1.7 的安装包保留在 GitHub Releases，可随时下载
 - 📥 直接下载：[GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases)（APK 文件按版本命名：`LocalMangaReader-vX.Y.apk`）
 
 ---
@@ -143,7 +143,7 @@
 
 ## 三、使用说明
 
-1. **安装**：到 [GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases) 下载对应版本的 APK（或使用仓库内的 `dist/` 目录，`本地漫画-v2.4-release.apk` 为最新版，`本地漫画-v2.3-release.apk` 为上一版；更早的 v2.2、v2.1、v2.0、v1.9、v1.8、v1.7 安装包保留在 GitHub Releases），传到手机安装。与旧版本签名一致，可直接覆盖安装，书库、阅读进度、分类都会保留。
+1. **安装**：到 [GitHub Releases](https://github.com/YSKDHDDD/LocalMangaReader/releases) 下载对应版本的 APK（或使用仓库内的 `dist/` 目录，`本地漫画-v2.5-release.apk` 为最新版，`本地漫画-v2.4-release.apk` 为上一版；更早的 v2.3、v2.2、v2.1、v2.0、v1.9、v1.8、v1.7 安装包保留在 GitHub Releases），传到手机安装。与旧版本签名一致，可直接覆盖安装，书库、阅读进度、分类都会保留。
 2. **导入漫画**
    - 在「书架」点右下角悬浮「＋」→「导入文件夹」→ 选择漫画所在的根目录 → 在导入页勾选要导入的册、按需调整纵向/横向 → 点导入。
    - 或点「导入压缩包」→ 在系统文件选择器里多选 zip/cbz → 同上。
@@ -305,7 +305,7 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 - 自动化验证使用 `adb` + `uiautomator` + 截图亮度统计，覆盖：数据库迁移、导入与自然排序、纵向/横向阅读、跳页、自动滚动/翻页、分类增删改筛选、页面移除/恢复、放大层开关、异常图片（渐进式 JPEG、损坏文件）兜底等；v2.0/v2.1 另在模拟器上验证了 2 列封面宫格、大列表、顶部搜索（关键词筛选 / 无结果提示 / 清空恢复）、长按底部面板「复制书名」（复制后粘贴到搜索框校验剪贴板内容）、旧相册导入书仍可正常打开阅读。
 - v2.2 在模拟器上验证了：旧数据库（version 3）覆盖安装后自动迁移到 version 4，原有书库、进度与分类保留；书库顶部「继续阅读」条（显示「还剩 N 页 / 已读完」，点击回到上次位置）、状态筛选「未读 / 在读 / 已读完」计数与筛选、搜索 `afd` 命中「阿凡达」（拼音首字母）、长按面板「置顶 / 取消置顶」在两种排序下都排最前并显示「置顶」标记；阅读器「设置」面板调整背景色（纯黑 / 深灰 / 护眼）、方向锁定（横屏后阅读器旋转且面板可滚动）、翻页效果与点击分区翻页并写入偏好；跳页弹窗添加 / 移除书签（顶栏页码显示 `★`、点书签行跳转、移除后消失）；「设置 → 存储占用」显示数据库 / 私有副本 / 封面缓存大小，点「清理封面缓存」后归零。
 - v2.3 在模拟器上验证了：底部分区「书架 / 最近 / 我的」切换与返回键逻辑（最近 / 我的 返回先回书架）；最近分区按最近阅读时间列出记录、点击进入阅读器后返回仍停在最近并刷新「刚刚读过」；我的分区隐私开关写入 / 恢复、存储占用统计、分类管理弹窗、导入弹层与关于版本；书架顶部搜索图标展开 / 收起搜索框（返回键先收键盘再收搜索框，收起清空关键词）、`afd` 命中 1 册且状态与分类计数同步为 1；状态标签页与分类胶囊联动计数（未读 6 → 全部分类 6 / 未分类 6 / new 0；已读完 4 + new 1 → 找到 1 册 · 已读完 · new）、结果行与「清除筛选」；「排序与显示」弹层切换最近阅读 / 大列表并恢复名称排序 / 封面宫格；悬浮「＋」打开导入弹层。
-- v2.4 在模拟器上验证了：图标化工具条（左上 × 退出、书名、页码胶囊，底栏跳页/显示/自动/更多四个图标按钮）与「更多」弹层（切方向、翻页方向、放大查看、页面管理、退出阅读）；阅读设置面板底部「音量键翻页」开关写入偏好后音量上/下键可翻页（`1 / 2 → 2 / 2`），工具条可见时不响应；纵向条漫滚到底后进度写为最后一页 `offset=1.0` 并显示「已读完」；搜索 `afd` 显示「拼音命中」与历史，清空输入后显示「最近搜索」可单条删除 / 清空，搜索 `st` 时标题中 `st` 琥珀加粗；「最近」页书签汇总（阿凡达 · 第 1 页 · 共 2 页）点击直达 `1 / 2 ★`；多选模式「已选 N 册 + 取消」、勾选标记与底部置顶 / 设置分类 / 移出（批量设置分类写入 `book_categories`）；移出两册（含分类、书签、置顶的阿凡达）后提示条「已移出 2 册」、私有副本移入 `files/trash`，点「撤销」后书库恢复 14 册、回收站清空、页面/分类/书签/置顶全部还原；恢复「第2话 / 第10话」后书架出现「第 N 话」系列卡（共 2 册 · 已读 0 册），展开弹层按编号列出第2话、第10话并可直接打开阅读；「备份与迁移」导出 JSON（`本地漫画-备份-yyyyMMdd-HHmm.json`，含偏好/分类/14 册进度与书签、不含图片），清空进度/书签/分类后从该文件导入，进度、分类与书签全部还原；「我的 → 关于 → 查看更新说明」弹出内置更新说明列表（v2.4 共 14 条）。
+- v2.4 在模拟器上验证了：图标化工具条（左上 × 退出、书名、页码胶囊，底栏跳页/显示/自动/更多四个图标按钮）与「更多」弹层（切方向、翻页方向、放大查看、页面管理、退出阅读）；阅读设置面板底部「音量键翻页」开关写入偏好后音量上/下键可翻页（`1 / 2 → 2 / 2`），工具条可见时不响应；纵向条漫滚到底后进度写为最后一页 `offset=1.0` 并显示「已读完」；搜索 `afd` 显示「拼音命中」与历史，清空输入后显示「最近搜索」可单条删除 / 清空，搜索 `st` 时标题中 `st` 琥珀加粗；「最近」页书签汇总（阿凡达 · 第 1 页 · 共 2 页）点击直达 `1 / 2 ★`；多选模式「已选 N 册 + 取消」、勾选标记与底部置顶 / 设置分类 / 移出（批量设置分类写入 `book_categories`）；移出两册（含分类、书签、置顶的阿凡达）后提示条「已移出 2 册」、私有副本移入 `files/trash`，点「撤销」后书库恢复 14 册、回收站清空、页面/分类/书签/置顶全部还原；恢复「第2话 / 第10话」后书架出现「第 N 话」系列卡（共 2 册 · 已读 0 册），展开弹层按编号列出第2话、第10话并可直接打开阅读；「备份与迁移」导出 JSON（`本地漫画-备份-yyyyMMdd-HHmm.json`，含偏好/分类/14 册进度与书签、不含图片），清空进度/书签/分类后从该文件导入，进度、分类与书签全部还原；「我的 → 关于 → 查看更新说明」弹出内置更新说明列表（v2.5 共 14 条）。
 - v2.4 细节打磨在模拟器上验证了：列表元信息两行显示（「共 2 页 · 未开始 / 置顶 · new」「已读完 · 共 4 页 / 4 分钟前读过」）不再折行；宫格卡片与列表卡片统一细描边、未读文案为「共 N 页」；继续阅读条只显示在读的书（读完的自动移出）；搜索历史的胶囊标签一行放不下自动换行（6 条分两行），点标签填入搜索、点 × 单条删除；批量选择「全选」→「已选 14 册 · 取消全选」→ 再点回到 0 册；阅读器「再按一次返回书库」改为工具条上方的片内提示（不再压住底部按钮），自动阅读按钮切换为暂停图标与高亮，横向翻到最后一页提示「已读完 · 共 2 页」，纵向滚到底仍显示末尾「已读完」尾注。
 
 ---
@@ -329,6 +329,7 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 | v2.2 | 书库置顶与阅读状态筛选、拼音首字母搜索、继续阅读条、阅读设置面板（亮度/背景色/方向/淡入/点击分区）、书签、存储占用 |
 | v2.3 | 底部导航三分区、筛选标签重排与联动计数、封面解码队列、局部刷新 |
 | v2.4 | 阅读器工具条图标化、屏幕内提示（置顶显示不再被遮罩压暗）与音量键翻页、纵向读完判断；移出撤销与回收站、批量全选、系列归组；搜索历史胶囊与命中高亮、最近书签汇总；备份与迁移、更新说明；卡片/列表细节打磨与封面淡入 |
+| v2.5 | v2.4 的重新打包发布：版本号升至 v2.5（versionCode 17），功能与界面不变，内置更新说明新增一条；可直接覆盖升级 |
 
 ### 历史版本（保留可下载）
 
@@ -336,8 +337,9 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 
 | 版本 | 仓库内安装包 | GitHub Release 下载 | 版本说明 |
 | --- | --- | --- | --- |
-| v2.4（最新） | `dist/本地漫画-v2.4-release.apk`<br>SHA-256 `12fd5524…ee562768`（363,803 字节） | [LocalMangaReader-v2.4.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.4/LocalMangaReader-v2.4.apk) | [v2.4 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.4)：阅读器工具条图标化、屏幕内提示（置顶显示不再被遮罩压暗）与音量键翻页、纵向读完判断；移出撤销与回收站、批量全选、系列归组；搜索历史胶囊与命中高亮、最近书签汇总；备份与迁移、更新说明；卡片/列表细节打磨与封面淡入 |
-| v2.3 | `dist/本地漫画-v2.3-release.apk`<br>SHA-256 `45f7bd2e…9bf09cf1`（332,715 字节） | [LocalMangaReader-v2.3.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.3/LocalMangaReader-v2.3.apk) | [v2.3 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.3)：底部导航三分区、筛选标签重排与联动计数、封面解码队列、局部刷新 |
+| v2.5（最新） | `dist/本地漫画-v2.5-release.apk`<br>SHA-256 `c9181759…d4dc168c`（363,887 字节） | [LocalMangaReader-v2.5.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.5/LocalMangaReader-v2.5.apk) | [v2.5 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.5)：v2.4 的重新打包发布：版本号升至 v2.5（versionCode 17），功能与界面不变，内置更新说明新增一条；可直接覆盖升级 |
+| v2.4 | `dist/本地漫画-v2.4-release.apk`<br>SHA-256 `12fd5524…ee562768`（363,803 字节） | [LocalMangaReader-v2.4.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.4/LocalMangaReader-v2.4.apk) | [v2.4 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.4)：阅读器工具条图标化、屏幕内提示（置顶显示不再被遮罩压暗）与音量键翻页、纵向读完判断；移出撤销与回收站、批量全选、系列归组；搜索历史胶囊与命中高亮、最近书签汇总；备份与迁移、更新说明；卡片/列表细节打磨与封面淡入 |
+| v2.3 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `45f7bd2e…9bf09cf1`（332,715 字节） | [LocalMangaReader-v2.3.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.3/LocalMangaReader-v2.3.apk) | [v2.3 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.3)：底部导航三分区、筛选标签重排与联动计数、封面解码队列、局部刷新 |
 | v2.2 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `487be69c…96d531fa`（322,063 字节） | [LocalMangaReader-v2.2.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.2/LocalMangaReader-v2.2.apk) | [v2.2 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.2)：书库置顶与阅读状态筛选、拼音首字母搜索、继续阅读条、阅读设置面板（亮度/背景色/方向/淡入/点击分区）、书签、存储占用 |
 | v2.1 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `d5509926…578fff1`（306,663 字节） | [LocalMangaReader-v2.1.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.1/LocalMangaReader-v2.1.apk) | [v2.1 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.1)：搜索书名、复制书名、2 列大封面宫格与大列表、移除导入图片入口 |
 | v2.0 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `f67f39f9…b856967`（306,803 字节） | [LocalMangaReader-v2.0.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v2.0/LocalMangaReader-v2.0.apk) | [v2.0 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v2.0)：封面宫格书库与列表切换、宫格进度角标、长按底部操作面板 |
@@ -345,8 +347,8 @@ $env:GRADLE_USER_HOME='<Gradle 缓存目录>'
 | v1.8 | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `c7d4bedf…3d25ab2e`（298,087 字节） | [LocalMangaReader-v1.8.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v1.8/LocalMangaReader-v1.8.apk) | [v1.8 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v1.8)：相册图片导入（零权限）、命名弹窗、按选择顺序原样复制、自动识别纵横向 |
 | **v1.7**（保留） | 已从仓库 `dist/` 移除<br>（保留在 GitHub Release）<br>SHA-256 `c18990d9…e89740e6`（293,559 字节） | [LocalMangaReader-v1.7.apk](https://github.com/YSKDHDDD/LocalMangaReader/releases/download/v1.7/LocalMangaReader-v1.7.apk) | [v1.7 Release](https://github.com/YSKDHDDD/LocalMangaReader/releases/tag/v1.7)：**黑图问题优化**——横向页面滑回自动重新解码；解码失败自动降采样 / 换省内存格式重试；渐进式 JPEG 等特殊格式自动降级整张显示；补全取消解码时的位图回收；无法显示提示「第 N 页图片无法显示 · 点按重试」、加载超过 0.25 秒显示「加载中…」；压缩包解压到应用私有目录，不写入相册 |
 
-> 安装包保留策略：仓库 `dist/` 只保留最新两个版本（v2.4、v2.3），控制仓库体积；v2.2、v2.1、v2.0、v1.9、v1.8、v1.7 的版本说明与安装包完整保留在 GitHub Releases，下载链接见上表，不删除、不覆盖。
-> v1.7 安装包：293,559 字节。v1.7～v2.4 签名一致，可从旧版本直接覆盖升级；如需回退到旧版本，Android 系统通常不允许直接安装低版本，需要先卸载新版本（会清空书库与私有副本，相册原图、原压缩包不受影响）或使用 `adb install -r -d`。v1.8～v2.1 未改动数据库结构，v2.2 起数据库升级到 version 4（只补 `pinned` 列并新建 `bookmarks` 表），从旧版本覆盖安装会自动迁移、原有数据保留；v2.1 起移除相册导入入口，但旧版本导入的相册图片书仍兼容读取。
+> 安装包保留策略：仓库 `dist/` 只保留最新两个版本（v2.5、v2.4），控制仓库体积；v2.3、v2.2、v2.1、v2.0、v1.9、v1.8、v1.7 的版本说明与安装包完整保留在 GitHub Releases，下载链接见上表，不删除、不覆盖。
+> v1.7 安装包：293,559 字节。v1.7～v2.5 签名一致，可从旧版本直接覆盖升级；如需回退到旧版本，Android 系统通常不允许直接安装低版本，需要先卸载新版本（会清空书库与私有副本，相册原图、原压缩包不受影响）或使用 `adb install -r -d`。v1.8～v2.1 未改动数据库结构，v2.2 起数据库升级到 version 4（只补 `pinned` 列并新建 `bookmarks` 表），从旧版本覆盖安装会自动迁移、原有数据保留；v2.1 起移除相册导入入口，但旧版本导入的相册图片书仍兼容读取。
 
 ---
 
